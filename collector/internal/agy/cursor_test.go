@@ -43,3 +43,24 @@ func TestParseSplashThenSuccess(t *testing.T) {
 		t.Fatalf("groups = %d", len(p.Groups))
 	}
 }
+
+func TestParseCursorPositionedLimitHeader(t *testing.T) {
+	raw := "└ Models & Quota\r\n" +
+		"  Account: bitbonsai@gmail.com\r\n" +
+		"GEMINI MODELS\r\n" +
+		"  Models within this group: Gemini 4 Neon\r\n" +
+		"\x1b[2CWeekly Limit Remaining\r\n" +
+		"[██████████████████████████████] 94.26%\r\n" +
+		"Refreshes in 6d 23h 42m\r\n"
+
+	p := Parse(raw)
+	if p.Status != schema.StatusOK {
+		t.Fatalf("status = %q, want ok (error %q)", p.Status, p.Error)
+	}
+	if len(p.Groups) != 1 || len(p.Groups[0].Windows) != 1 {
+		t.Fatalf("groups = %+v", p.Groups)
+	}
+	if p.Groups[0].Windows[0].RemainingPct != 94.26 {
+		t.Errorf("remaining = %v, want 94.26", p.Groups[0].Windows[0].RemainingPct)
+	}
+}

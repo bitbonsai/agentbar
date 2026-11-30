@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	DefaultTimeout = 15 * time.Second
+	DefaultTimeout = 25 * time.Second
 	// 60x140 keeps the whole /usage screen on one page so nothing scrolls out.
 	ptyRows = 60
 	ptyCols = 140
@@ -176,7 +176,7 @@ func RunUsage(ctx context.Context, timeout time.Duration) (string, error) {
 
 	// Wait for the first paint, then clear the folder-trust gate. The
 	// workspace is an empty agentbar-owned dir, so trusting it grants nothing.
-	if err := pollUntil(ctx, deadline, 8*time.Second, func() bool {
+	if err := pollUntil(ctx, deadline, 12*time.Second, func() bool {
 		s := screen()
 		return strings.Contains(s, trustPromptText) || strings.Contains(s, readyPromptText) ||
 			strings.Contains(s, usageScreenText)
@@ -215,11 +215,15 @@ func RunUsage(ctx context.Context, timeout time.Duration) (string, error) {
 			break
 		}
 		if time.Now().After(deadline) {
-			if strings.Contains(strings.ToLower(s), "signing in") {
-				return s, errors.New("agy is still signing in")
-			}
 			if strings.TrimSpace(s) == "" {
 				return "", errors.New("agy produced no output")
+			}
+			if !strings.Contains(s, readyPromptText) && !strings.Contains(s, usageScreenText) &&
+				strings.Contains(strings.ToLower(s), "signing in") {
+				return s, errors.New("agy is still signing in")
+			}
+			if strings.Contains(s, usageScreenText) {
+				return s, fmt.Errorf("timeout after %s waiting for quota summary", timeout)
 			}
 			return s, fmt.Errorf("timeout after %s waiting for /usage", timeout)
 		}
@@ -251,11 +255,18 @@ func RunUsage(ctx context.Context, timeout time.Duration) (string, error) {
 // Collect runs agy and returns the normalized provider.
 func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error) {
 	raw, err := RunUsage(ctx, timeout)
-	if err != nil && !strings.Contains(raw, usageScreenText) {
-		msg := err.Error()
+	if err != nil {
+		if strings.Contains(raw, usageScreenText) && strings.Contains(raw, "%") {
+			if p := Parse(raw); p.Status == schema.StatusOK {
+				return p, nil
+			}
+		}
+		if p := Parse(raw); p.Status == schema.StatusNotSignedIn {
+			return p, errNotSignedIn
+		}
 		return schema.Provider{
 			ID: "antigravity", Name: "Antigravity",
-			Status: schema.StatusError, Error: msg,
+			Status: schema.StatusError, Error: err.Error(),
 			Groups: []schema.ModelGroup{},
 		}, err
 	}

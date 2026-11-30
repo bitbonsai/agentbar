@@ -90,7 +90,7 @@ func Parse(raw string) schema.Provider {
 		}
 
 		// Quota block header: "Weekly Limit Remaining", "Gemini 4 Argon Weekly Limit".
-		if indented && isLimitHeader(trimmed) {
+		if isLimitHeader(trimmed) {
 			flush()
 			pending = newWindow(trimmed)
 			havePending = true

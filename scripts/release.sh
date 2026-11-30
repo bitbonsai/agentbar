@@ -13,7 +13,7 @@ APP="$ROOT/dist/AgentBar.app"
 VERSION=""
 NOTARIZE=0
 PUBLISH=0
-PROFILE="${NOTARY_PROFILE:-slirc-notary}"
+PROFILE="${NOTARY_PROFILE:-mwolff-notary}"
 IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: Mauricio Da Cunha Wolff (HX4V85BM62)}"
 
 usage() {
@@ -50,6 +50,23 @@ if [ -z "$VERSION" ]; then
   VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
 fi
 ZIP="$ROOT/dist/AgentBar-$VERSION-macOS.zip"
+DMG="$ROOT/dist/AgentBar-$VERSION-macOS.dmg"
+
+build_dmg() {
+  local stage
+  stage="$(mktemp -d)"
+  trap 'rm -rf "$stage"' RETURN
+  ditto "$APP" "$stage/AgentBar.app"
+  ln -s /Applications "$stage/Applications"
+  rm -f "$DMG"
+  hdiutil create \
+    -volname "AgentBar $VERSION" \
+    -srcfolder "$stage" \
+    -ov \
+    -format UDZO \
+    "$DMG"
+  codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+}
 
 echo "==> AgentBar $VERSION"
 echo "    identity: $IDENTITY"
@@ -116,8 +133,24 @@ if [ "$NOTARIZE" -eq 1 ]; then
   rm -f "$ZIP"
   ditto -c -k --keepParent "$APP" "$ZIP"
 
-  echo "==> spctl"
+  echo "==> spctl (app)"
   spctl -a -vvv -t exec "$APP"
+
+  echo "==> dmg (from stapled app)"
+  build_dmg
+
+  echo "==> notarytool submit dmg ($PROFILE)"
+  xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
+
+  echo "==> stapler staple dmg"
+  xcrun stapler staple "$DMG"
+  xcrun stapler validate "$DMG"
+
+  echo "==> spctl (dmg)"
+  spctl -a -vvv -t open --context context:primary-signature "$DMG"
+else
+  echo "==> dmg"
+  build_dmg
 fi
 
 SIGN_UPDATE="$ROOT/macos/.build/artifacts/sparkle/Sparkle/bin/sign_update"
@@ -158,12 +191,13 @@ fi
 
 if [ "$PUBLISH" -eq 1 ]; then
   echo "==> gh release create v$VERSION"
-  gh release create "v$VERSION" "$ZIP" \
+  gh release create "v$VERSION" "$DMG" "$ZIP" \
     --repo bitbonsai/agentbar \
     --title "AgentBar $VERSION" \
-    --notes "AgentBar $VERSION. Notarized macOS build attached."
+    --notes "AgentBar $VERSION. Notarized macOS DMG and Sparkle ZIP attached."
 fi
 
 echo "==> Done"
 echo "    app: $APP"
+echo "    dmg: $DMG"
 echo "    zip: $ZIP"
