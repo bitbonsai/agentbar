@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentbar/collector/internal/schema"
 )
@@ -27,8 +28,14 @@ func StripANSI(raw string) string {
 	return s
 }
 
-// Parse turns raw `agy /usage` screen output into a normalized provider.
+// Parse turns raw `agy usage --json` or legacy `agy /usage` screen output into
+// a normalized provider.
 func Parse(raw string) schema.Provider {
+	if strings.HasPrefix(strings.TrimSpace(raw), "{") {
+		if p, err := ParseJSON([]byte(raw), time.Now()); err == nil {
+			return p
+		}
+	}
 	text := StripANSI(raw)
 
 	p := schema.Provider{

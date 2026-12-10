@@ -1,36 +1,30 @@
-// Package agy drives the Antigravity CLI (`agy`) in a pseudo-terminal and
-// parses its /usage screen into the normalized schema.
+// Package agy queries the Antigravity CLI (`agy usage --json`) and normalizes
+// its quota output into the shared AgentBar schema.
 package agy
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
-	"sync"
 	"time"
-
-	"github.com/creack/pty"
 
 	"agentbar/collector/internal/schema"
 )
 
-const (
-	DefaultTimeout = 25 * time.Second
-	// 60x140 keeps the whole /usage screen on one page so nothing scrolls out.
-	ptyRows = 60
-	ptyCols = 140
+const DefaultTimeout = 25 * time.Second
 
-	trustPromptText = "Do you trust the contents of this project"
-	usageScreenText = "Models & Quota"
-	readyPromptText = "? for shortcuts"
+var (
+	errNotSignedIn = errors.New("agy is not signed in")
+	logEmailRe     = regexp.MustCompile(`(?:applyAuthResult:\s*email=|authenticated successfully as\s+)([^\s,]+)`)
 )
-
-var errNotSignedIn = errors.New("agy is not signed in")
 
 // FindBinary returns the agy path from $PATH or standard install directories.
 func FindBinary() (string, error) {
@@ -52,25 +46,11 @@ func FindBinary() (string, error) {
 	return "", errors.New("agy not found in $PATH, ~/.local/bin, /opt/homebrew/bin, or /usr/local/bin")
 }
 
-// workspace returns a dedicated, empty directory for agy to run in. Using a
-// scratch dir means the trust prompt (if any) covers nothing sensitive.
-func workspace() (string, error) {
-	base, err := os.UserCacheDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(base, "agentbar", "workspace")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	return dir, nil
-}
-
 // childEnv strips Agy/Gemini/Antigravity vars so a caller's API-key
 // experiments don't change which account the CLI reports, and ensures common
 // bin directories are on PATH when launched from a GUI app.
 func childEnv() []string {
-	out := make([]string, 0, len(os.Environ())+2)
+	out := make([]string, 0, len(os.Environ())+1)
 	pathVal := ""
 	for _, kv := range os.Environ() {
 		key := kv
@@ -90,7 +70,7 @@ func childEnv() []string {
 		}
 		out = append(out, kv)
 	}
-	return append(out, "PATH="+augmentedPath(pathVal), "TERM=xterm-256color")
+	return append(out, "PATH="+augmentedPath(pathVal))
 }
 
 func augmentedPath(existing string) string {
@@ -115,154 +95,84 @@ func augmentedPath(existing string) string {
 	return strings.Join(parts, string(os.PathListSeparator))
 }
 
-// RunUsage spawns agy, navigates to /usage, and returns the raw screen text.
-func RunUsage(ctx context.Context, timeout time.Duration) (string, error) {
+// RunUsage executes `agy usage --json` and returns the raw JSON output along
+// with the authenticated account email (if reported in the invocation log).
+func RunUsage(ctx context.Context, timeout time.Duration) ([]byte, string, error) {
 	bin, err := FindBinary()
 	if err != nil {
-		return "", err
-	}
-	dir, err := workspace()
-	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	deadline := time.Now().Add(timeout)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 
-	cmd := exec.Command(bin)
-	cmd.Env = childEnv()
-	cmd.Dir = dir
-
-	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: ptyRows, Cols: ptyCols})
-	if err != nil {
-		return "", fmt.Errorf("start agy: %w", err)
-	}
-	defer func() {
+	// Passing a per-run --log-file lets us read the authenticated email without
+	// colliding with other agy sessions' cli.log.
+	args := []string{}
+	var logPath string
+	if f, err := os.CreateTemp("", "agentbar-agy-*.log"); err == nil {
+		logPath = f.Name()
 		_ = f.Close()
-		killProcessGroup(cmd)
-	}()
+		defer os.Remove(logPath)
+		args = append(args, "--log-file", logPath)
+	}
+	args = append(args, "usage", "--json")
 
-	var mu sync.Mutex
-	var buf bytes.Buffer
-	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
-		tmp := make([]byte, 32*1024)
-		for {
-			n, err := f.Read(tmp)
-			if n > 0 {
-				mu.Lock()
-				buf.Write(tmp[:n])
-				mu.Unlock()
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
+	cmd := exec.CommandContext(runCtx, bin, args...)
+	cmd.Env = childEnv()
 
-	screen := func() string {
-		mu.Lock()
-		defer mu.Unlock()
-		return buf.String()
-	}
-	send := func(s string) error {
-		if _, err := f.Write([]byte(s)); err != nil {
-			return fmt.Errorf("write to agy: %w", err)
-		}
-		return nil
-	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 
-	// Wait for the first paint, then clear the folder-trust gate. The
-	// workspace is an empty agentbar-owned dir, so trusting it grants nothing.
-	if err := pollUntil(ctx, deadline, 12*time.Second, func() bool {
-		s := screen()
-		return strings.Contains(s, trustPromptText) || strings.Contains(s, readyPromptText) ||
-			strings.Contains(s, usageScreenText)
-	}); err != nil {
-		return screen(), err
+	err = cmd.Run()
+	out := stdout.Bytes()
+	if path := os.Getenv("AGENTBAR_RAW_DUMP"); path != "" && len(out) > 0 {
+		_ = os.WriteFile(path, out, 0o600)
 	}
-	if strings.Contains(screen(), trustPromptText) {
-		if err := send("\r"); err != nil {
-			return screen(), err
-		}
-		_ = pollUntil(ctx, deadline, 5*time.Second, func() bool {
-			return strings.Contains(screen(), readyPromptText)
-		})
-		_ = waitFor(ctx, 300*time.Millisecond)
-	}
-
-	if !strings.Contains(screen(), usageScreenText) {
-		if err := send("/usage"); err != nil {
-			return screen(), err
-		}
-		if !waitFor(ctx, 250*time.Millisecond) {
-			return screen(), ctx.Err()
-		}
-		if err := send("\r"); err != nil {
-			return screen(), err
+	account := ""
+	if logPath != "" {
+		if logBytes, rerr := os.ReadFile(logPath); rerr == nil {
+			account = parseAccountFromLog(string(logBytes))
 		}
 	}
-
-	// Poll for the quota screen; some builds need one extra Enter while the
-	// slash-command menu settles.
-	typed := time.Now()
-	nudged := false
-	for {
-		s := screen()
-		if strings.Contains(s, usageScreenText) && strings.Contains(s, "%") {
-			break
+	if err != nil {
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return out, account, fmt.Errorf("agy usage timed out after %s", timeout)
 		}
-		if time.Now().After(deadline) {
-			if strings.TrimSpace(s) == "" {
-				return "", errors.New("agy produced no output")
-			}
-			if !strings.Contains(s, readyPromptText) && !strings.Contains(s, usageScreenText) &&
-				strings.Contains(strings.ToLower(s), "signing in") {
-				return s, errors.New("agy is still signing in")
-			}
-			if strings.Contains(s, usageScreenText) {
-				return s, fmt.Errorf("timeout after %s waiting for quota summary", timeout)
-			}
-			return s, fmt.Errorf("timeout after %s waiting for /usage", timeout)
+		combined := strings.ToLower(stderr.String() + "\n" + stdout.String())
+		if strings.Contains(combined, "not signed in") || strings.Contains(combined, "not logged in") {
+			return out, account, errNotSignedIn
 		}
-		if !nudged && time.Since(typed) > 8*time.Second {
-			nudged = true
-			_ = send("\r")
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
 		}
-		if !waitFor(ctx, 150*time.Millisecond) {
-			return s, ctx.Err()
-		}
+		return out, account, fmt.Errorf("agy usage failed: %s", msg)
 	}
-
-	// Give the final repaint a beat, then leave the TUI cleanly.
-	_ = waitFor(ctx, 500*time.Millisecond)
-	out := screen()
-	if path := os.Getenv("AGENTBAR_RAW_DUMP"); path != "" {
-		_ = os.WriteFile(path, []byte(out), 0o600)
-	}
-	_ = send("\x1b")
-	_ = send("\x04\x04")
-	_ = f.Close()
-	select {
-	case <-readDone:
-	case <-time.After(time.Second):
-	}
-	return out, nil
+	return out, account, nil
 }
 
-// Collect runs agy and returns the normalized provider.
+func parseAccountFromLog(logText string) string {
+	matches := logEmailRe.FindAllStringSubmatch(logText, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(matches[len(matches)-1][1])
+}
+
+// Collect runs `agy usage --json` and returns the normalized provider.
 func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error) {
-	raw, err := RunUsage(ctx, timeout)
+	raw, account, err := RunUsage(ctx, timeout)
 	if err != nil {
-		if strings.Contains(raw, usageScreenText) && strings.Contains(raw, "%") {
-			if p := Parse(raw); p.Status == schema.StatusOK {
-				return p, nil
-			}
-		}
-		if p := Parse(raw); p.Status == schema.StatusNotSignedIn {
-			return p, errNotSignedIn
+		if errors.Is(err, errNotSignedIn) {
+			return schema.Provider{
+				ID: "antigravity", Name: "Antigravity",
+				Status: schema.StatusNotSignedIn,
+				Groups: []schema.ModelGroup{},
+			}, errNotSignedIn
 		}
 		return schema.Provider{
 			ID: "antigravity", Name: "Antigravity",
@@ -270,40 +180,158 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 			Groups: []schema.ModelGroup{},
 		}, err
 	}
-	p := Parse(raw)
+	p, parseErr := ParseJSON(raw, time.Now())
+	if parseErr != nil {
+		return schema.Provider{
+			ID: "antigravity", Name: "Antigravity",
+			Status: schema.StatusError, Error: parseErr.Error(),
+			Groups: []schema.ModelGroup{},
+		}, parseErr
+	}
+	if p.Account == "" && account != "" {
+		p.Account = account
+	}
 	if p.Status == schema.StatusNotSignedIn {
 		return p, errNotSignedIn
 	}
 	return p, nil
 }
 
-// pollUntil returns nil once cond is true, ctx.Err() if cancelled, or an
-// error when the budget runs out.
-func pollUntil(ctx context.Context, deadline time.Time, budget time.Duration, cond func() bool) error {
-	end := time.Now().Add(budget)
-	if end.After(deadline) {
-		end = deadline
-	}
-	for {
-		if cond() {
-			return nil
-		}
-		if time.Now().After(end) {
-			return errors.New("agy did not reach a usable prompt in time")
-		}
-		if !waitFor(ctx, 150*time.Millisecond) {
-			return ctx.Err()
-		}
-	}
+type usageEnvelope struct {
+	Status  string `json:"status"`
+	Error   string `json:"error"`
+	Command struct {
+		Name string `json:"name"`
+		Data struct {
+			Account string       `json:"account"`
+			Groups  []usageGroup `json:"groups"`
+		} `json:"data"`
+	} `json:"command"`
 }
 
-func waitFor(ctx context.Context, d time.Duration) bool {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
+type usageGroup struct {
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Buckets     []usageBucket `json:"buckets"`
+}
+
+type usageBucket struct {
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Description       string  `json:"description"`
+	Window            string  `json:"window"`
+	RemainingFraction float64 `json:"remaining_fraction"`
+	ResetTime         string  `json:"reset_time"`
+}
+
+// ParseJSON turns `agy usage --json` output into a normalized provider.
+func ParseJSON(data []byte, now time.Time) (schema.Provider, error) {
+	p := schema.Provider{
+		ID:     "antigravity",
+		Name:   "Antigravity",
+		Status: schema.StatusOK,
+		Groups: []schema.ModelGroup{},
 	}
+
+	var env usageEnvelope
+	if err := json.Unmarshal(bytes.TrimSpace(data), &env); err != nil {
+		return p, fmt.Errorf("parse agy usage json: %w", err)
+	}
+
+	if env.Status != "" && !strings.EqualFold(env.Status, "SUCCESS") {
+		lowerErr := strings.ToLower(env.Error)
+		if strings.Contains(lowerErr, "not signed in") || strings.Contains(lowerErr, "not logged in") {
+			p.Status = schema.StatusNotSignedIn
+			return p, nil
+		}
+		msg := strings.TrimSpace(env.Error)
+		if msg == "" {
+			msg = fmt.Sprintf("agy usage returned status %s", env.Status)
+		}
+		p.Status = schema.StatusError
+		p.Error = msg
+		return p, nil
+	}
+
+	p.Account = strings.TrimSpace(env.Command.Data.Account)
+
+	for _, g := range env.Command.Data.Groups {
+		desc := strings.TrimSpace(g.Description)
+		const descPrefix = "Models within this group:"
+		if strings.HasPrefix(desc, descPrefix) {
+			desc = strings.TrimSpace(desc[len(descPrefix):])
+		}
+		mg := schema.ModelGroup{
+			ID:          slug(g.Name),
+			Name:        displayName(g.Name),
+			Description: desc,
+		}
+		for _, b := range g.Buckets {
+			w := windowFromBucket(b)
+			pct := math.Round(b.RemainingFraction*10000) / 100
+			if pct < 0 {
+				pct = 0
+			} else if pct > 100 {
+				pct = 100
+			}
+			w.RemainingPct = pct
+
+			if rt := strings.TrimSpace(b.ResetTime); rt != "" {
+				if parsed, err := time.Parse(time.RFC3339, rt); err == nil {
+					mins := int(math.Round(parsed.Sub(now).Minutes()))
+					if mins < 0 {
+						mins = 0
+					}
+					w.ResetsInMinutes = &mins
+					w.StatusText = "Resets in " + formatDurationMinutes(mins)
+				}
+			} else if pct >= 100 {
+				w.StatusText = "Quota available"
+			}
+			mg.Windows = append(mg.Windows, *w)
+		}
+		if mg.ID != "" && len(mg.Windows) > 0 {
+			p.Groups = append(p.Groups, mg)
+		}
+	}
+
+	if len(p.Groups) == 0 {
+		p.Status = schema.StatusError
+		p.Error = "no quota groups found in agy usage output"
+	}
+	return p, nil
+}
+
+func windowFromBucket(b usageBucket) *schema.QuotaWindow {
+	w := newWindow(b.Name)
+	switch strings.ToLower(strings.TrimSpace(b.Window)) {
+	case "weekly", "week":
+		w.ID, w.Label, w.WindowMinutes = "weekly", "Weekly", schema.WeeklyWindowMinutes
+	case "5h", "five_hour", "five hour", "5 hour":
+		w.ID, w.Label, w.WindowMinutes = "five_hour", "5h", schema.FiveHourWindowMinutes
+	}
+	if w.RawLabel == "" {
+		w.RawLabel = w.Label
+	}
+	return w
+}
+
+func formatDurationMinutes(mins int) string {
+	if mins <= 0 {
+		return "0m"
+	}
+	days := mins / (24 * 60)
+	hours := (mins % (24 * 60)) / 60
+	rem := mins % 60
+	var parts []string
+	if days > 0 {
+		parts = append(parts, fmt.Sprintf("%dd", days))
+	}
+	if hours > 0 {
+		parts = append(parts, fmt.Sprintf("%dh", hours))
+	}
+	if rem > 0 || len(parts) == 0 {
+		parts = append(parts, fmt.Sprintf("%dm", rem))
+	}
+	return strings.Join(parts, " ")
 }
