@@ -183,6 +183,12 @@ final class AgentBarModel: ObservableObject {
 // MARK: - Terminal hand-off
 
 enum TerminalLauncher {
+    struct AccountAction: Identifiable {
+        let id: String
+        let title: String
+        let command: String
+    }
+
     /// CLI to run for each provider id.
     private static let commands = [
         "antigravity": "agy",
@@ -191,17 +197,54 @@ enum TerminalLauncher {
         "codex": "codex"
     ]
 
+    /// Terminal account actions per provider id.
+    static func accountActions(for providerID: String) -> [AccountAction] {
+        switch providerID.lowercased() {
+        case "antigravity":
+            return [
+                AccountAction(id: "switch", title: "Switch account…", command: "agy logout; agy login"),
+                AccountAction(id: "logout", title: "Log out", command: "agy logout")
+            ]
+        case "opencode":
+            return [
+                AccountAction(id: "switch", title: "Switch account…", command: "opencode auth switch"),
+                AccountAction(id: "login", title: "Sign in another account…", command: "opencode auth login"),
+                AccountAction(id: "logout", title: "Log out", command: "opencode auth logout")
+            ]
+        case "codex":
+            return [
+                AccountAction(id: "switch", title: "Switch account…", command: "codex logout; codex login"),
+                AccountAction(id: "logout", title: "Log out", command: "codex logout")
+            ]
+        case "claude":
+            return [
+                AccountAction(id: "switch", title: "Switch account…", command: "claude auth logout; claude auth login"),
+                AccountAction(id: "logout", title: "Log out", command: "claude auth logout")
+            ]
+        default:
+            return []
+        }
+    }
+
     /// Opens a terminal running the provider's CLI so the user can sign in or
     /// use it directly.
     static func open(providerID: String) {
-        let command = commands[providerID] ?? "agy"
+        run(command: commands[providerID] ?? "agy")
+    }
+
+    /// Runs a shell command in the user's preferred terminal emulator.
+    static func run(command: String) {
         let script = "cd ~ && \(command)"
+        let ghosttyScript = "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\"; \(script)"
+        let escaped = script
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
         let workspace = NSWorkspace.shared
 
         if let url = workspace.urlForApplication(withBundleIdentifier: "com.mitchellh.ghostty") {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = ["-na", url.path, "--args", "-e", command]
+            process.arguments = ["-na", url.path, "--args", "-e", "/bin/zsh", "-lc", ghosttyScript]
             if (try? process.run()) != nil { return }
         }
 
@@ -210,7 +253,7 @@ enum TerminalLauncher {
             tell application "iTerm"
                 activate
                 set newWindow to (create window with default profile)
-                tell current session of newWindow to write text "\(script)"
+                tell current session of newWindow to write text "\(escaped)"
             end tell
             """
             if runAppleScript(source) { return }
@@ -219,7 +262,7 @@ enum TerminalLauncher {
         let source = """
         tell application "Terminal"
             activate
-            do script "\(script)"
+            do script "\(escaped)"
         end tell
         """
         if runAppleScript(source) { return }

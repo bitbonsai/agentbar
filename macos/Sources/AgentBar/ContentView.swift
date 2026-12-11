@@ -293,51 +293,49 @@ struct ContentView: View {
 
     private func providerHeader(provider: Provider, isCollapsed: Bool) -> some View {
         HStack(spacing: 8) {
-            Button { toggleProvider(provider) } label: {
-                HStack(spacing: 8) {
-                    if let img = IconLoader.providerImage(id: provider.id) {
-                        if isMonochromeProviderIcon(provider.id) {
-                            Image(nsImage: img)
-                                .renderingMode(.template)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                                .foregroundStyle(palette.text.opacity(0.9))
-                                .frame(width: 17, height: 17)
-                        } else {
-                            Image(nsImage: img)
-                                .resizable()
-                                .interpolation(.high)
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 17, height: 17)
-                        }
+            if let img = IconLoader.providerImage(id: provider.id) {
+                Button { toggleProvider(provider) } label: {
+                    if isMonochromeProviderIcon(provider.id) {
+                        Image(nsImage: img)
+                            .renderingMode(.template)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .foregroundStyle(palette.text.opacity(0.9))
+                            .frame(width: 17, height: 17)
+                    } else {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 17, height: 17)
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 5) {
-                            Text(provider.name)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(palette.text)
-                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(palette.muted.opacity(0.75))
-                            if provider.status != "ok" {
-                                pill(statusText: provider.status)
-                            }
-                        }
-                        if !provider.account.isEmpty {
-                            Text(provider.account)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(palette.muted)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
-                    }
-                    Spacer(minLength: 4)
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .help(isCollapsed ? "Expand \(provider.name)" : "Collapse \(provider.name)")
             }
-            .buttonStyle(.plain)
-            .help(isCollapsed ? "Expand \(provider.name)" : "Collapse \(provider.name)")
+
+            VStack(alignment: .leading, spacing: 3) {
+                Button { toggleProvider(provider) } label: {
+                    HStack(spacing: 5) {
+                        Text(provider.name)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.text)
+                        Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(palette.muted.opacity(0.75))
+                        if provider.status != "ok" {
+                            pill(statusText: provider.status)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(isCollapsed ? "Expand \(provider.name)" : "Collapse \(provider.name)")
+
+                accountSubtitle(for: provider)
+            }
 
             Button { TerminalLauncher.open(providerID: provider.id) } label: {
                 Text(">_")
@@ -355,6 +353,56 @@ struct ContentView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func accountSubtitle(for provider: Provider) -> some View {
+        let actions = TerminalLauncher.accountActions(for: provider.id)
+        let label = provider.account.isEmpty
+            ? (provider.status == "not_signed_in" ? "Sign in" : "")
+            : provider.account
+        if !label.isEmpty {
+            if actions.isEmpty {
+                Text(label)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Menu {
+                    if !provider.account.isEmpty {
+                        Text(provider.account)
+                        Divider()
+                    }
+                    ForEach(actions) { action in
+                        Button(action.title) {
+                            TerminalLauncher.run(command: action.command)
+                        }
+                    }
+                    Divider()
+                    Button("Refresh") {
+                        model.refresh(force: true)
+                    }
+                } label: {
+                    (Text(label)
+                        .font(.system(size: 9.5))
+                        .foregroundColor(palette.muted)
+                    + Text(" ")
+                        .font(.system(size: 9.5))
+                    + Text(Image(systemName: "chevron.down"))
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundColor(palette.muted.opacity(0.65)))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize(horizontal: false, vertical: true)
+                .help("Switch \(provider.name) account")
+            }
+        }
     }
 
     private func collapsedProviderSummary(provider: Provider) -> some View {
