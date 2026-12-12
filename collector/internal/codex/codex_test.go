@@ -2,6 +2,8 @@ package codex
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -144,4 +146,147 @@ func writeFixture(t *testing.T, lines []string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestFetchUsageMapsWhamResponse(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(6*24*time.Hour + 15*time.Hour).Unix()
+
+	var gotAuth, gotAccount string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotAccount = r.Header.Get("ChatGPT-Account-Id")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"plan_type": "plus",
+			"rate_limit": {
+				"primary_window": {
+					"used_percent": 25,
+					"limit_window_seconds": 604800,
+					"reset_after_seconds": 575145,
+					"reset_at": ` + strconv.FormatInt(reset, 10) + `
+				},
+				"secondary_window": null
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	authPath := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(authPath, []byte(`{"tokens":{"access_token":"tok-123","account_id":"acct-456"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rl, err := fetchUsage(context.Background(), authPath, srv.URL, now)
+	if err != nil {
+		t.Fatalf("fetchUsage: %v", err)
+	}
+	if gotAuth != "Bearer tok-123" {
+		t.Errorf("Authorization = %q, want Bearer tok-123", gotAuth)
+	}
+	if gotAccount != "acct-456" {
+		t.Errorf("ChatGPT-Account-Id = %q, want acct-456", gotAccount)
+	}
+
+	p := Build(rl, now)
+	if p.Account != "Plus" || len(p.Groups) != 1 || len(p.Groups[0].Windows) != 1 {
+		t.Fatalf("provider = %+v", p)
+	}
+	w := p.Groups[0].Windows[0]
+	if w.ID != "weekly" || w.RemainingPct != 75 || w.WindowMinutes != 10080 {
+		t.Errorf("window = %+v, want weekly 75%% remaining", w)
+	}
+}
+
+func TestCollectPrefersLiveAPIOverStaleSessionLogs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"tokens":{"access_token":"tok-live"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessionsDir := filepath.Join(home, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().Add(48 * time.Hour).Unix()
+	stale := `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":4,"window_minutes":10080,"resets_at":` + strconv.FormatInt(reset, 10) + `}}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(sessionsDir, "stale.jsonl"), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"plan_type": "plus",
+			"rate_limit": {
+				"primary_window": {
+					"used_percent": 25,
+					"limit_window_seconds": 604800,
+					"reset_at": ` + strconv.FormatInt(reset, 10) + `
+				}
+			}
+		}`))
+	}))
+	defer srv.Close()
+	t.Setenv("AGENTBAR_CODEX_USAGE_URL", srv.URL)
+
+	p, err := Collect(context.Background(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if p.Status != schema.StatusOK || p.Groups[0].Windows[0].RemainingPct != 75 {
+		t.Fatalf("provider = %+v, want 75%% remaining from live API", p)
+	}
+}
+
+func TestCollectFallsBackToSessionLogsOnAPIError(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"tokens":{"access_token":"expired"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessionsDir := filepath.Join(home, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().Add(48 * time.Hour).Unix()
+	local := `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":12,"window_minutes":10080,"resets_at":` + strconv.FormatInt(reset, 10) + `}}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(sessionsDir, "local.jsonl"), []byte(local), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	t.Setenv("AGENTBAR_CODEX_USAGE_URL", srv.URL)
+
+	p, err := Collect(context.Background(), 2*time.Second)
+	if err != nil {
+		t.Fatalf("Collect fallback: %v", err)
+	}
+	if p.Status != schema.StatusOK || p.Groups[0].Windows[0].RemainingPct != 88 {
+		t.Fatalf("provider = %+v, want 88%% remaining from fallback session log", p)
+	}
+}
+
+func TestParseUsageResponseUsesResetAfterSecondsFallback(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	rl, err := parseUsageResponse([]byte(`{
+		"plan_type": "pro",
+		"rate_limit": {
+			"primary_window": {
+				"used_percent": 10,
+				"limit_window_seconds": 18000,
+				"reset_after_seconds": 3600
+			}
+		}
+	}`), now)
+	if err != nil {
+		t.Fatalf("parseUsageResponse: %v", err)
+	}
+	if rl.Primary.WindowMinutes != 300 || rl.Primary.ResetsAt != now.Unix()+3600 {
+		t.Fatalf("primary = %+v", rl.Primary)
+	}
 }

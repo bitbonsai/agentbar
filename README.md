@@ -29,7 +29,7 @@ the result, and puts all of them in one panel:
 | Antigravity | `agy /usage` driven in a PTY |
 | OpenCode Go | `opencode api GET /api/experimental/usage/limits`, or `OPENCODE_GO_API_KEY` against `opencode.ai` |
 | Claude Code | `claude` in a PTY, `/usage` panel |
-| Codex | newest `~/.codex/sessions/**/*.jsonl` `token_count` event (read-only) |
+| Codex | OpenAI live usage endpoint via `~/.codex/auth.json` (fallback: `~/.codex/sessions/**/*.jsonl`) |
 
 Missing CLIs are skipped, so the HUD only shows what you actually use.
 
@@ -140,9 +140,10 @@ missing is dropped from the snapshot entirely.
   prompt, opens `/usage`, and reads the plan percentages. API-billing accounts
   report no plan limits, so the card reads "No quota limits reported"; a
   signed-out CLI yields `status: not_signed_in`.
-- **Codex** scans `~/.codex/sessions/` newest-first and reads the last
-  `event_msg` / `token_count` entry with `rate_limits` (no prompts, no
-  network). The window label follows the reported `window_minutes`, so a
+- **Codex** queries `chatgpt.com/backend-api/wham/usage` with the OAuth token
+  from `~/.codex/auth.json` (respecting `CODEX_HOME`), falling back to the
+  newest `~/.codex/sessions/` `token_count` entry if the API or credentials are
+  unavailable. The window label follows the reported `window_minutes`, so a
   weekly-primary plan still renders as `Weekly`.
 
 Both PTY collectors set `TERM=xterm-256color` and drop nested-session env vars.

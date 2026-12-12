@@ -1,6 +1,6 @@
-// Package codex reads Codex CLI rate limits from its local session logs. The
-// CLI records a `token_count` event with `rate_limits` on every turn, so the
-// newest session file holds the latest quota picture without any network call.
+// Package codex reads Codex rate limits from OpenAI's live usage endpoint
+// using the local Codex CLI credentials (~/.codex/auth.json), falling back to
+// local session logs (~/.codex/sessions) if the network or auth is unavailable.
 package codex
 
 import (
@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,8 +21,11 @@ import (
 	"agentbar/collector/internal/schema"
 )
 
-// DefaultTimeout bounds the local session scan.
+// DefaultTimeout bounds the live usage request and fallback session scan.
 const DefaultTimeout = 6 * time.Second
+
+// DefaultUsageURL is the Codex usage endpoint backing `codex` CLI accounts.
+const DefaultUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
 const (
 	// maxTailBytes bounds how much of a session file we parse. The newest
@@ -30,17 +35,43 @@ const (
 	maxFiles = 40
 )
 
-// SessionsDir returns ~/.codex/sessions.
-func SessionsDir() (string, error) {
+// codexHome returns $CODEX_HOME if set, otherwise ~/.codex.
+func codexHome() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("CODEX_HOME")); env != "" {
+		return env, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".codex", "sessions"), nil
+	return filepath.Join(home, ".codex"), nil
 }
 
-// Available reports whether the CLI has ever written a session on this machine.
+// AuthPath returns ~/.codex/auth.json (or $CODEX_HOME/auth.json).
+func AuthPath() (string, error) {
+	dir, err := codexHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "auth.json"), nil
+}
+
+// SessionsDir returns ~/.codex/sessions (or $CODEX_HOME/sessions).
+func SessionsDir() (string, error) {
+	dir, err := codexHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "sessions"), nil
+}
+
+// Available reports whether Codex credentials or session logs exist on this machine.
 func Available() bool {
+	if p, err := AuthPath(); err == nil {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return true
+		}
+	}
 	dir, err := SessionsDir()
 	if err != nil {
 		return false
@@ -72,23 +103,155 @@ type entry struct {
 	RateLimits *rateLimits `json:"rate_limits"`
 }
 
-// Collect scans the newest session files for the latest rate limits.
+type authFile struct {
+	Tokens *struct {
+		AccessToken string `json:"access_token"`
+		AccountID   string `json:"account_id"`
+	} `json:"tokens"`
+}
+
+type whamUsage struct {
+	PlanType  string `json:"plan_type"`
+	RateLimit *struct {
+		PrimaryWindow   *whamWindow `json:"primary_window"`
+		SecondaryWindow *whamWindow `json:"secondary_window"`
+	} `json:"rate_limit"`
+	RateLimitReachedType *string `json:"rate_limit_reached_type"`
+}
+
+type whamWindow struct {
+	UsedPercent        float64 `json:"used_percent"`
+	LimitWindowSeconds int     `json:"limit_window_seconds"`
+	ResetAfterSeconds  int     `json:"reset_after_seconds"`
+	ResetAt            int64   `json:"reset_at"`
+}
+
+func usageURL() string {
+	if env := strings.TrimSpace(os.Getenv("AGENTBAR_CODEX_USAGE_URL")); env != "" {
+		return env
+	}
+	return DefaultUsageURL
+}
+
+// Collect queries OpenAI's live Codex usage endpoint using ~/.codex/auth.json
+// and falls back to local session logs when credentials or the network fail.
 func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	now := time.Now()
+	var apiErr error
+	if authPath, err := AuthPath(); err == nil {
+		if rl, err := fetchUsage(ctx, authPath, usageURL(), now); err == nil {
+			return Build(rl, now), nil
+		} else {
+			apiErr = err
+		}
+	}
+
 	dir, err := SessionsDir()
 	if err != nil {
+		if apiErr != nil {
+			return errorProvider(apiErr), apiErr
+		}
 		return errorProvider(err), err
 	}
 
 	rl, err := latestRateLimits(ctx, dir)
 	if err != nil {
+		if apiErr != nil {
+			return errorProvider(apiErr), apiErr
+		}
 		return errorProvider(err), err
 	}
-	return Build(rl, time.Now()), nil
+	return Build(rl, now), nil
+}
+
+func readAuth(path string) (accessToken, accountID string, err error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", err
+	}
+	var a authFile
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return "", "", err
+	}
+	if a.Tokens == nil || strings.TrimSpace(a.Tokens.AccessToken) == "" {
+		return "", "", errors.New("codex auth.json has no access token")
+	}
+	return strings.TrimSpace(a.Tokens.AccessToken), strings.TrimSpace(a.Tokens.AccountID), nil
+}
+
+func fetchUsage(ctx context.Context, authPath, endpoint string, now time.Time) (*rateLimits, error) {
+	token, accountID, err := readAuth(authPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "codex-cli")
+	if accountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", accountID)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("codex usage API returned HTTP %d", resp.StatusCode)
+	}
+	return parseUsageResponse(body, now)
+}
+
+func parseUsageResponse(body []byte, now time.Time) (*rateLimits, error) {
+	var u whamUsage
+	if err := json.Unmarshal(body, &u); err != nil {
+		return nil, err
+	}
+	if u.RateLimit == nil {
+		return nil, errors.New("codex usage response missing rate_limit")
+	}
+	rl := &rateLimits{
+		LimitID:     "codex",
+		PlanType:    u.PlanType,
+		RateLimited: u.RateLimitReachedType,
+		Primary:     toLimitWindow(u.RateLimit.PrimaryWindow, now),
+		Secondary:   toLimitWindow(u.RateLimit.SecondaryWindow, now),
+	}
+	if rl.Primary == nil && rl.Secondary == nil {
+		return nil, errors.New("codex usage response has no rate limit windows")
+	}
+	return rl, nil
+}
+
+func toLimitWindow(w *whamWindow, now time.Time) *limitWindow {
+	if w == nil {
+		return nil
+	}
+	resetsAt := w.ResetAt
+	if resetsAt <= 0 && w.ResetAfterSeconds > 0 {
+		resetsAt = now.Add(time.Duration(w.ResetAfterSeconds) * time.Second).Unix()
+	}
+	return &limitWindow{
+		UsedPercent:   w.UsedPercent,
+		WindowMinutes: w.LimitWindowSeconds / 60,
+		ResetsAt:      resetsAt,
+	}
 }
 
 func latestRateLimits(ctx context.Context, dir string) (*rateLimits, error) {
