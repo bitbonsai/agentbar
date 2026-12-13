@@ -290,3 +290,92 @@ func TestParseUsageResponseUsesResetAfterSecondsFallback(t *testing.T) {
 		t.Fatalf("primary = %+v", rl.Primary)
 	}
 }
+
+func TestCollectRejectsStaleSessionLogWhenAPIFails(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(`{"tokens":{"access_token":"tok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessionsDir := filepath.Join(home, "sessions")
+	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().Add(48 * time.Hour).Unix()
+	stalePath := filepath.Join(sessionsDir, "stale.jsonl")
+	stale := `{"type":"event_msg","payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":4,"window_minutes":10080,"resets_at":` + strconv.FormatInt(reset, 10) + `}}}}` + "\n"
+	if err := os.WriteFile(stalePath, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stalePath, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	t.Setenv("AGENTBAR_CODEX_USAGE_URL", srv.URL)
+
+	p, err := Collect(context.Background(), 2*time.Second)
+	if err == nil || p.Status != schema.StatusError {
+		t.Fatalf("got status=%s err=%v, want error instead of stale 96%%", p.Status, err)
+	}
+}
+
+func TestFetchUsageParses429ExhaustedBody(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(48 * time.Hour).Unix()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{
+			"plan_type": "plus",
+			"rate_limit": {
+				"allowed": false,
+				"limit_reached": true,
+				"primary_window": {
+					"used_percent": 100,
+					"limit_window_seconds": 604800,
+					"reset_at": ` + strconv.FormatInt(reset, 10) + `
+				}
+			}
+		}`))
+	}))
+	defer srv.Close()
+
+	authPath := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(authPath, []byte(`{"tokens":{"access_token":"tok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rl, err := fetchUsage(context.Background(), authPath, srv.URL, now)
+	if err != nil {
+		t.Fatalf("fetchUsage 429: %v", err)
+	}
+	w := Build(rl, now).Groups[0].Windows[0]
+	if w.RemainingPct != 0 || w.UsedPct != 100 {
+		t.Fatalf("window = %+v, want 0%% remaining", w)
+	}
+}
+
+func TestParseUsageResponseLimitReachedWithoutWindows(t *testing.T) {
+	now := time.Now()
+	rl, err := parseUsageResponse([]byte(`{
+		"plan_type": "plus",
+		"rate_limit": {
+			"allowed": false,
+			"limit_reached": true,
+			"primary_window": null,
+			"secondary_window": null
+		}
+	}`), now)
+	if err != nil {
+		t.Fatalf("parseUsageResponse: %v", err)
+	}
+	w := Build(rl, now).Groups[0].Windows[0]
+	if w.RemainingPct != 0 || w.UsedPct != 100 {
+		t.Fatalf("window = %+v, want 0%% remaining", w)
+	}
+}

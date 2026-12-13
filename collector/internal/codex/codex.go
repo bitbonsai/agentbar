@@ -33,6 +33,9 @@ const (
 	maxTailBytes = 512 * 1024
 	// maxFiles bounds the scan when a machine has years of sessions.
 	maxFiles = 40
+	// maxFallbackSessionAge prevents day-old session logs from masquerading
+	// as live quota when the Codex usage API fails.
+	maxFallbackSessionAge = 15 * time.Minute
 )
 
 // codexHome returns $CODEX_HOME if set, otherwise ~/.codex.
@@ -113,6 +116,8 @@ type authFile struct {
 type whamUsage struct {
 	PlanType  string `json:"plan_type"`
 	RateLimit *struct {
+		Allowed         *bool       `json:"allowed"`
+		LimitReached    bool        `json:"limit_reached"`
 		PrimaryWindow   *whamWindow `json:"primary_window"`
 		SecondaryWindow *whamWindow `json:"secondary_window"`
 	} `json:"rate_limit"`
@@ -160,7 +165,11 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 		return errorProvider(err), err
 	}
 
-	rl, err := latestRateLimits(ctx, dir)
+	var minSessionMod time.Time
+	if apiErr != nil {
+		minSessionMod = now.Add(-maxFallbackSessionAge)
+	}
+	rl, err := latestRateLimitsSince(ctx, dir, minSessionMod)
 	if err != nil {
 		if apiErr != nil {
 			return errorProvider(apiErr), apiErr
@@ -212,6 +221,12 @@ func fetchUsage(ctx context.Context, authPath, endpoint string, now time.Time) (
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		if rl, err := parseUsageResponse(body, now); err == nil {
+			return rl, nil
+		}
+		return nil, fmt.Errorf("codex usage API returned HTTP %d", resp.StatusCode)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("codex usage API returned HTTP %d", resp.StatusCode)
 	}
@@ -232,6 +247,17 @@ func parseUsageResponse(body []byte, now time.Time) (*rateLimits, error) {
 		RateLimited: u.RateLimitReachedType,
 		Primary:     toLimitWindow(u.RateLimit.PrimaryWindow, now),
 		Secondary:   toLimitWindow(u.RateLimit.SecondaryWindow, now),
+	}
+	exhausted := u.RateLimit.LimitReached || (u.RateLimit.Allowed != nil && !*u.RateLimit.Allowed)
+	if exhausted {
+		if rl.Primary == nil && rl.Secondary == nil {
+			rl.Primary = &limitWindow{
+				UsedPercent:   100,
+				WindowMinutes: schema.WeeklyWindowMinutes,
+			}
+		} else if rl.Primary != nil && rl.Secondary == nil && rl.Primary.UsedPercent < 100 {
+			rl.Primary.UsedPercent = 100
+		}
 	}
 	if rl.Primary == nil && rl.Secondary == nil {
 		return nil, errors.New("codex usage response has no rate limit windows")
@@ -255,7 +281,11 @@ func toLimitWindow(w *whamWindow, now time.Time) *limitWindow {
 }
 
 func latestRateLimits(ctx context.Context, dir string) (*rateLimits, error) {
-	files, err := sessionFiles(dir)
+	return latestRateLimitsSince(ctx, dir, time.Time{})
+}
+
+func latestRateLimitsSince(ctx context.Context, dir string, minMod time.Time) (*rateLimits, error) {
+	files, err := sessionFiles(dir, minMod)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +306,7 @@ func latestRateLimits(ctx context.Context, dir string) (*rateLimits, error) {
 }
 
 // sessionFiles returns .jsonl paths newest first, capped at maxFiles.
-func sessionFiles(root string) ([]string, error) {
+func sessionFiles(root string, minMod time.Time) ([]string, error) {
 	type file struct {
 		path string
 		mod  time.Time
@@ -291,6 +321,9 @@ func sessionFiles(root string) ([]string, error) {
 		}
 		info, infoErr := d.Info()
 		if infoErr != nil {
+			return nil
+		}
+		if !minMod.IsZero() && info.ModTime().Before(minMod) {
 			return nil
 		}
 		files = append(files, file{path, info.ModTime()})
