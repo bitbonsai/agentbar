@@ -379,3 +379,45 @@ func TestParseUsageResponseLimitReachedWithoutWindows(t *testing.T) {
 		t.Fatalf("window = %+v, want 0%% remaining", w)
 	}
 }
+
+func TestParseUsageResponseObjectRateLimitReachedType(t *testing.T) {
+	now := time.Now()
+	pReset := now.Add(time.Hour).Unix()
+	sReset := now.Add(6 * 24 * time.Hour).Unix()
+	rl, err := parseUsageResponse([]byte(`{
+		"plan_type": "plus",
+		"rate_limit": {
+			"allowed": false,
+			"limit_reached": true,
+			"primary_window": {
+				"used_percent": 100,
+				"limit_window_seconds": 18000,
+				"reset_after_seconds": 3600,
+				"reset_at": `+strconv.FormatInt(pReset, 10)+`
+			},
+			"secondary_window": {
+				"used_percent": 42,
+				"limit_window_seconds": 604800,
+				"reset_after_seconds": 518400,
+				"reset_at": `+strconv.FormatInt(sReset, 10)+`
+			}
+		},
+		"rate_limit_reached_type": {
+			"type": "rate_limit_reached",
+			"details": "default"
+		}
+	}`), now)
+	if err != nil {
+		t.Fatalf("parseUsageResponse: %v", err)
+	}
+	ws := Build(rl, now).Groups[0].Windows
+	if len(ws) != 2 {
+		t.Fatalf("got %d windows, want 2", len(ws))
+	}
+	if ws[0].ID != "five_hour" || ws[0].RemainingPct != 0 {
+		t.Errorf("primary = %+v, want five_hour 0%%", ws[0])
+	}
+	if ws[1].ID != "weekly" || ws[1].RemainingPct != 58 {
+		t.Errorf("secondary = %+v, want weekly 58%%", ws[1])
+	}
+}

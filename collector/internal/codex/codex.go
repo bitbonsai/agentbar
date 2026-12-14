@@ -84,11 +84,10 @@ func Available() bool {
 }
 
 type rateLimits struct {
-	LimitID     string       `json:"limit_id"`
-	Primary     *limitWindow `json:"primary"`
-	Secondary   *limitWindow `json:"secondary"`
-	PlanType    string       `json:"plan_type"`
-	RateLimited *string      `json:"rate_limit_reached_type"`
+	LimitID   string       `json:"limit_id"`
+	Primary   *limitWindow `json:"primary"`
+	Secondary *limitWindow `json:"secondary"`
+	PlanType  string       `json:"plan_type"`
 }
 
 type limitWindow struct {
@@ -121,7 +120,6 @@ type whamUsage struct {
 		PrimaryWindow   *whamWindow `json:"primary_window"`
 		SecondaryWindow *whamWindow `json:"secondary_window"`
 	} `json:"rate_limit"`
-	RateLimitReachedType *string `json:"rate_limit_reached_type"`
 }
 
 type whamWindow struct {
@@ -242,11 +240,10 @@ func parseUsageResponse(body []byte, now time.Time) (*rateLimits, error) {
 		return nil, errors.New("codex usage response missing rate_limit")
 	}
 	rl := &rateLimits{
-		LimitID:     "codex",
-		PlanType:    u.PlanType,
-		RateLimited: u.RateLimitReachedType,
-		Primary:     toLimitWindow(u.RateLimit.PrimaryWindow, now),
-		Secondary:   toLimitWindow(u.RateLimit.SecondaryWindow, now),
+		LimitID:   "codex",
+		PlanType:  u.PlanType,
+		Primary:   toLimitWindow(u.RateLimit.PrimaryWindow, now),
+		Secondary: toLimitWindow(u.RateLimit.SecondaryWindow, now),
 	}
 	exhausted := u.RateLimit.LimitReached || (u.RateLimit.Allowed != nil && !*u.RateLimit.Allowed)
 	if exhausted {
