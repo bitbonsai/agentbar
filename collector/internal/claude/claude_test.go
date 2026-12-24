@@ -2,6 +2,7 @@ package claude
 
 import (
 	"testing"
+	"time"
 )
 
 const subscriptionScreen = `Claude Code v2.1.330
@@ -114,6 +115,59 @@ func TestSpecForIgnoresSessionMetadata(t *testing.T) {
 		spec, ok := specFor(line)
 		if !ok || spec.id != want {
 			t.Errorf("%q -> %+v/%v, want %s", line, spec, ok, want)
+		}
+	}
+}
+
+// Captured from Claude Code 2.1.358 on a Pro account.
+const proScreen = `Claude Code v2.1.358
+Opus 5.6 with medium effort · Claude Pro
+You've got mail · a letter from the Claude Code team ·  /letter  to open
+Current session · 2x
+0% used
+Resets 2:50pm (Europe/Amsterdam) · 2h 20m of 5h
+Current week (all models) · Up to 2x
+0% used
+Resets Dec 26 at 9am (Europe/Amsterdam) · day 6 of 7
+←/→ to switch · esc to closeFast mode draws from usage credits, even if your plan has usage left.
+`
+
+func TestParseAbsoluteResets(t *testing.T) {
+	now := time.Date(2026, 12, 24, 11, 10, 0, 0, time.UTC)
+	p := parseAt(proScreen, now)
+	if p.Account != "Claude Pro" {
+		t.Errorf("account = %q, want Claude Pro", p.Account)
+	}
+	if len(p.Groups) != 1 || len(p.Groups[0].Windows) != 2 {
+		t.Fatalf("groups = %+v", p.Groups)
+	}
+	for i, want := range []int{160, 44*60 + 50} {
+		if got := p.Groups[0].Windows[i].ResetsInMinutes; got == nil || *got != want {
+			t.Errorf("window %d resets = %v, want %d", i, got, want)
+		}
+	}
+	if got := accountFrom("←/→ to switch · esc to closeFast mode draws from usage credits, even if your plan has usage left."); got != "" {
+		t.Errorf("footer parsed as account %q", got)
+	}
+}
+
+func TestParseResetAt(t *testing.T) {
+	now := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
+	for line, want := range map[string]int{
+		"Resets 1am (UTC)":          120,
+		"Resets 01:30 (UTC)":        150,
+		"Resets 10:59pm (UTC)":      0, // just passed, not tomorrow
+		"Resets Jan 2 at 9am (UTC)": 34 * 60,
+		"Resets Monday at 9:00 AM":  -1,
+		"Resets in 2h 15m":          -1,
+	} {
+		got := parseResetAt(line, now, 300)
+		if want < 0 {
+			if got != nil {
+				t.Errorf("%q = %d, want nil", line, *got)
+			}
+		} else if got == nil || *got != want {
+			t.Errorf("%q = %v, want %d", line, got, want)
 		}
 	}
 }

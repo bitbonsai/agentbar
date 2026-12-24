@@ -176,7 +176,24 @@ final class AgentBarModel: ObservableObject {
             parts.append(dir)
         }
         env["PATH"] = parts.joined(separator: ":")
+        if let dir = ClaudeAccount.configDir { env["CLAUDE_CONFIG_DIR"] = dir }
         return env
+    }
+}
+
+/// Optional second Claude login, set with
+/// `defaults write <bundle id> claudeConfigDir "~/.claude-personal"`.
+enum ClaudeAccount {
+    static var configDir: String? {
+        guard let dir = UserDefaults.standard.string(forKey: "claudeConfigDir"), !dir.isEmpty else { return nil }
+        return (dir as NSString).expandingTildeInPath
+    }
+
+    /// Points a terminal command at the same login the collector reads.
+    static func command(_ command: String) -> String {
+        guard let configDir else { return command }
+        let quoted = configDir.replacingOccurrences(of: "'", with: "'\\''")
+        return "export CLAUDE_CONFIG_DIR='\(quoted)'; \(command)"
     }
 }
 
@@ -218,8 +235,8 @@ enum TerminalLauncher {
             ]
         case "claude":
             return [
-                AccountAction(id: "switch", title: "Switch account…", command: "claude auth logout; claude auth login"),
-                AccountAction(id: "logout", title: "Log out", command: "claude auth logout")
+                AccountAction(id: "switch", title: "Switch account…", command: ClaudeAccount.command("claude auth logout; claude auth login")),
+                AccountAction(id: "logout", title: "Log out", command: ClaudeAccount.command("claude auth logout"))
             ]
         default:
             return []
@@ -229,7 +246,8 @@ enum TerminalLauncher {
     /// Opens a terminal running the provider's CLI so the user can sign in or
     /// use it directly.
     static func open(providerID: String) {
-        run(command: commands[providerID] ?? "agy")
+        let command = commands[providerID] ?? "agy"
+        run(command: providerID == "claude" ? ClaudeAccount.command(command) : command)
     }
 
     /// Runs a shell command in the user's preferred terminal emulator.

@@ -139,7 +139,10 @@ missing is dropped from the snapshot entirely.
   `~/Library/Caches/agentbar/claude-workspace`, accepts the folder-trust
   prompt, opens `/usage`, and reads the plan percentages. API-billing accounts
   report no plan limits, so the card reads "No quota limits reported"; a
-  signed-out CLI yields `status: not_signed_in`.
+  signed-out CLI yields `status: not_signed_in`. To track a second login, sign
+  in once with `CLAUDE_CONFIG_DIR="$HOME/.claude-personal" claude`, run
+  `defaults write tools.bitbonsai.agentbar claudeConfigDir "~/.claude-personal"`,
+  and refresh. The card's terminal actions use the same login.
 - **Codex** queries `chatgpt.com/backend-api/wham/usage` with the OAuth token
   from `~/.codex/auth.json` (respecting `CODEX_HOME`), falling back to the
   newest `~/.codex/sessions/` `token_count` entry if the API or credentials are

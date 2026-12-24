@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"agentbar/collector/internal/schema"
 )
@@ -12,7 +13,9 @@ var (
 	csiRe    = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[a-zA-Z]|\x1b[()][A-Z0-9]|\x1b[=>78]`)
 	pctRe    = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)\s*%`)
 	durRe    = regexp.MustCompile(`(\d+)\s*([dhm])`)
-	acctTail = regexp.MustCompile(`·\s*([A-Za-z][^·\n]*)$`)
+	acctTail = regexp.MustCompile(`·\s*(Claude (?:Free|Pro|Max|Team|Enterprise)\b[^·\n]*|[A-Za-z][^·\n]*Billing)`)
+	// "Resets 2:50pm (Europe/Amsterdam)" or "Resets Dec 26 at 9am (…)".
+	resetAtRe = regexp.MustCompile(`(?i)^resets\s+(?:([a-z]{3})[a-z]*\s+(\d{1,2})(?:\s+at|,)?\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap]m)?\b(?:\s*\(([^)]+)\))?`)
 )
 
 // StripANSI removes terminal escape sequences and normalizes line endings.
@@ -28,6 +31,11 @@ func StripANSI(raw string) string {
 // accounts on API billing show no percentages, which yields a provider with no
 // quota groups rather than an error.
 func Parse(raw string) schema.Provider {
+	return parseAt(raw, time.Now())
+}
+
+// parseAt is Parse with a fixed clock for absolute reset times.
+func parseAt(raw string, now time.Time) schema.Provider {
 	text := StripANSI(raw)
 	lines := strings.Split(text, "\n")
 
@@ -108,6 +116,8 @@ func Parse(raw string) schema.Provider {
 				last.StatusText = status
 			}
 			if resets := parseResets(line); resets != nil {
+				last.ResetsInMinutes = resets
+			} else if resets := parseResetAt(line, now, last.WindowMinutes); resets != nil {
 				last.ResetsInMinutes = resets
 			}
 		}
@@ -201,11 +211,60 @@ func parseResets(line string) *int {
 	return &total
 }
 
-func accountFrom(line string) string {
-	if !strings.Contains(line, "Billing") && !strings.Contains(line, "plan") &&
-		!strings.Contains(line, "Plan") {
-		return ""
+// parseResetAt turns an absolute reset time into minutes from now. A time that
+// has already passed counts as 0 rather than rolling past the window length.
+func parseResetAt(line string, now time.Time, windowMinutes int) *int {
+	m := resetAtRe.FindStringSubmatch(line)
+	if m == nil || (m[4] == "" && m[5] == "") {
+		return nil
 	}
+	hour, _ := strconv.Atoi(m[3])
+	minute, _ := strconv.Atoi(m[4])
+	if m[5] != "" {
+		if hour < 1 || hour > 12 {
+			return nil
+		}
+		hour %= 12
+		if strings.EqualFold(m[5], "pm") {
+			hour += 12
+		}
+	}
+	if hour > 23 || minute > 59 {
+		return nil
+	}
+	if m[6] != "" {
+		loc, err := time.LoadLocation(m[6])
+		if err != nil {
+			return nil
+		}
+		now = now.In(loc)
+	}
+
+	at := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
+	if m[1] != "" {
+		month, err := time.Parse("Jan", strings.ToUpper(m[1][:1])+strings.ToLower(m[1][1:]))
+		if err != nil {
+			return nil
+		}
+		day, _ := strconv.Atoi(m[2])
+		at = time.Date(now.Year(), month.Month(), day, hour, minute, 0, 0, now.Location())
+		if now.Sub(at) > 180*24*time.Hour { // December showing a January reset
+			at = at.AddDate(1, 0, 0)
+		}
+	} else if at.Before(now) {
+		at = at.AddDate(0, 0, 1)
+		if at.Sub(now) > time.Duration(windowMinutes)*time.Minute {
+			at = now
+		}
+	}
+	minutes := 0
+	if d := at.Sub(now); d > 0 {
+		minutes = int((d + time.Minute - 1) / time.Minute)
+	}
+	return &minutes
+}
+
+func accountFrom(line string) string {
 	m := acctTail.FindStringSubmatch(line)
 	if m == nil {
 		return ""
