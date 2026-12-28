@@ -5,9 +5,9 @@
 Notarization happens on the Mac mini (`ssh macmini`). The laptop can sign, but
 it has no notary login, so `scripts/release.sh --notarize` fails there.
 
-The working notary login is the keychain profile **`slirc-notary`** on the Mac
-mini. The `mwolff-notary` name defaulted to in `release.sh` does not exist on
-either machine.
+The notary login is the keychain profile **`mwolff-notary`** on the Mac mini.
+`slirc-notary` there is an older login that also works; other projects use it,
+so leave it in place.
 
 1. Bump `CFBundleShortVersionString` and `CFBundleVersion` in
    `macos/Info.plist`, and the version and update notes in `docs/index.html`.

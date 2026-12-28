@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST="${NOTARY_HOST:-macmini}"
 # Tried in order; the first login found in the Mac mini keychain is used.
-PROFILES="${NOTARY_PROFILE:-slirc-notary agentbar-notary myarc-notary}"
+PROFILES="${NOTARY_PROFILE:-mwolff-notary slirc-notary}"
 IDENTITY="${CODESIGN_IDENTITY:-Developer ID Application: Mauricio Da Cunha Wolff (HX4V85BM62)}"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/macos/Info.plist")"
 NAME="AgentBar-$VERSION-macOS"
