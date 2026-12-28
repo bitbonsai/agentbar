@@ -179,3 +179,18 @@ func TestFormatSkipsFailedProvidersForPercentage(t *testing.T) {
 		t.Errorf("tooltip = %q", out.Tooltip)
 	}
 }
+
+func TestFormatDisabledWindow(t *testing.T) {
+	snap := snapWith(0, schema.StatusOK)
+	snap.Providers[0].Groups[0].Windows = []schema.QuotaWindow{
+		{ID: "weekly", Label: "Weekly", RemainingPct: 40},
+		{ID: "five_hour", Label: "5h", RemainingPct: 0, StatusText: "Paused", Disabled: true},
+	}
+	out := Format(snap)
+	if out.Percentage != 40 {
+		t.Errorf("percentage = %d, want 40 (disabled window ignored)", out.Percentage)
+	}
+	if !strings.Contains(out.Tooltip, "–  Paused") || strings.Contains(out.Tooltip, "0.00%  Paused") {
+		t.Errorf("tooltip = %q", out.Tooltip)
+	}
+}

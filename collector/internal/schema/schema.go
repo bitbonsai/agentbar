@@ -49,6 +49,9 @@ type QuotaWindow struct {
 	WindowMinutes   int     `json:"windowMinutes"`
 	// PaceRemainingPct is the remaining % a linear spend would leave right now.
 	PaceRemainingPct *float64 `json:"paceRemainingPct"`
+	// Disabled means the provider is not applying this window right now (e.g.
+	// the 5h limit once the weekly one is spent), so RemainingPct is meaningless.
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // NewSnapshot stamps the collection time.

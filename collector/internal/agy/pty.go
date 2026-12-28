@@ -222,6 +222,7 @@ type usageBucket struct {
 	Window            string  `json:"window"`
 	RemainingFraction float64 `json:"remaining_fraction"`
 	ResetTime         string  `json:"reset_time"`
+	Disabled          bool    `json:"disabled"`
 }
 
 // ParseJSON turns `agy usage --json` output into a normalized provider.
@@ -276,7 +277,10 @@ func ParseJSON(data []byte, now time.Time) (schema.Provider, error) {
 			}
 			w.RemainingPct = pct
 
-			if rt := strings.TrimSpace(b.ResetTime); rt != "" {
+			if b.Disabled {
+				w.Disabled = true
+				w.StatusText = "Paused"
+			} else if rt := strings.TrimSpace(b.ResetTime); rt != "" {
 				if parsed, err := time.Parse(time.RFC3339, rt); err == nil {
 					mins := int(math.Round(parsed.Sub(now).Minutes()))
 					if mins < 0 {

@@ -44,6 +44,9 @@ func lowestPercentage(snap *schema.Snapshot) (int, bool) {
 		}
 		for _, g := range p.Groups {
 			for _, w := range g.Windows {
+				if w.Disabled {
+					continue
+				}
 				if lowest < 0 || w.RemainingPct < lowest {
 					lowest = w.RemainingPct
 				}
@@ -91,8 +94,12 @@ func tooltip(snap *schema.Snapshot) string {
 		for _, g := range p.Groups {
 			fmt.Fprintf(&b, "<b>%s</b>\n", html.EscapeString(g.Name))
 			for _, w := range g.Windows {
-				line := fmt.Sprintf("  %-6s %6.2f%%  %s",
-					html.EscapeString(w.Label), w.RemainingPct, html.EscapeString(resetText(w)))
+				pct := fmt.Sprintf("%6.2f%%", w.RemainingPct)
+				if w.Disabled {
+					pct = fmt.Sprintf("%7s", "–")
+				}
+				line := fmt.Sprintf("  %-6s %s  %s",
+					html.EscapeString(w.Label), pct, html.EscapeString(resetText(w)))
 				b.WriteString(strings.TrimRight(line, " ") + "\n")
 			}
 		}

@@ -154,12 +154,13 @@ func TestParseAbsoluteResets(t *testing.T) {
 func TestParseResetAt(t *testing.T) {
 	now := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
 	for line, want := range map[string]int{
-		"Resets 1am (UTC)":          120,
-		"Resets 01:30 (UTC)":        150,
-		"Resets 10:59pm (UTC)":      0, // just passed, not tomorrow
-		"Resets Jan 2 at 9am (UTC)": 34 * 60,
-		"Resets Monday at 9:00 AM":  -1,
-		"Resets in 2h 15m":          -1,
+		"Resets 1am (UTC)":                120,
+		"Resets 01:30 (UTC)":              150,
+		"Resets 10:59pm (UTC)":            0, // just passed, not tomorrow
+		"Resets Jan 2 at 9am (UTC)":       34 * 60,
+		"Resets Jan 2, 2027 at 9am (UTC)": 34 * 60,
+		"Resets Monday at 9:00 AM":        -1,
+		"Resets in 2h 15m":                -1,
 	} {
 		got := parseResetAt(line, now, 300)
 		if want < 0 {
@@ -168,6 +169,32 @@ func TestParseResetAt(t *testing.T) {
 			}
 		} else if got == nil || *got != want {
 			t.Errorf("%q = %v, want %d", line, got, want)
+		}
+	}
+}
+
+// Captured from a Pro account: the 5h rows repaint without their label after
+// the weekly block, and the weekly reset date carries a year.
+const repaintScreen = `Opus 5.6 with medium effort · Claude Pro
+Current session · 2x
+12% used
+Resets 4:20pm (Europe/Amsterdam) · 2h 5m of 5h
+Current week (all models) · 2x
+39% used
+Resets Jan 2, 2027 at 9am (Europe/Amsterdam) · day 3 of 7
+←/→ to switch · esc to close13% used
+Resets 4:20pm (Europe/Amsterdam) · 2h 5m of 5h
+`
+
+func TestParsePartialRepaintKeepsWeeklyReset(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 24, 0, 0, time.UTC)
+	p := parseAt(repaintScreen, now)
+	if len(p.Groups) != 1 || len(p.Groups[0].Windows) != 2 {
+		t.Fatalf("groups = %+v", p.Groups)
+	}
+	for i, want := range []int{176, 4*24*60 + 19*60 + 36} {
+		if got := p.Groups[0].Windows[i].ResetsInMinutes; got == nil || *got != want {
+			t.Errorf("window %d resets = %v, want %d", i, got, want)
 		}
 	}
 }

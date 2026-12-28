@@ -22,7 +22,7 @@ struct ContentView: View {
         }
         if provider.status != "ok" { return false }
         let lowest = provider.groups
-            .flatMap(\.windows)
+            .flatMap(\.activeWindows)
             .map(\.remainingPct)
             .min() ?? 100
         return lowest >= 50
@@ -408,7 +408,7 @@ struct ContentView: View {
     private func collapsedProviderSummary(provider: Provider) -> some View {
         HStack(spacing: 6) {
             ForEach(provider.groups) { group in
-                if let tightest = group.windows.min(by: { $0.remainingPct < $1.remainingPct }) {
+                if let tightest = group.activeWindows.min(by: { $0.remainingPct < $1.remainingPct }) {
                     HStack(spacing: 4) {
                         Circle()
                             .fill(palette.barColor(remaining: tightest.remainingPct))
@@ -571,15 +571,15 @@ struct QuotaRow: View {
                 .foregroundStyle(palette.muted)
                 .frame(width: 50, alignment: .leading)
             QuotaBar(
-                remaining: window.remainingPct,
+                remaining: window.isPaused ? nil : window.remainingPct,
                 pace: window.paceRemainingPct,
                 palette: palette
             )
             .frame(height: 6)
-            Text(String(format: "%.0f%%", window.remainingPct))
+            Text(window.isPaused ? "–" : String(format: "%.0f%%", window.remainingPct))
                 .font(Typography.mono(11, .semibold))
                 .monospacedDigit()
-                .foregroundStyle(palette.barColor(remaining: window.remainingPct))
+                .foregroundStyle(window.isPaused ? palette.muted : palette.barColor(remaining: window.remainingPct))
                 .frame(width: 38, alignment: .trailing)
             Text(window.resetText)
                 .font(.system(size: 10))
@@ -600,6 +600,9 @@ struct QuotaRow: View {
     }
 
     private var rowTooltip: String {
+        if window.isPaused {
+            return "\(window.rawLabel) — paused, this limit does not currently apply"
+        }
         guard let pace = window.paceRemainingPct else {
             return "\(window.rawLabel) — \(String(format: "%.0f%%", window.remainingPct)) left"
         }
@@ -609,7 +612,8 @@ struct QuotaRow: View {
 }
 
 struct QuotaBar: View {
-    let remaining: Double
+    /// Nil draws an empty track, for windows that are not in force.
+    let remaining: Double?
     let pace: Double?
     let palette: Palette
 
@@ -618,16 +622,17 @@ struct QuotaBar: View {
     var body: some View {
         GeometryReader { geo in
             let width = max(1, geo.size.width)
-            let fillWidth = max(2, width * clamp(remaining))
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(palette.track)
                     .frame(height: barHeight)
-                Capsule()
-                    .fill(palette.barColor(remaining: remaining))
-                    .frame(width: fillWidth, height: barHeight)
+                if let remaining {
+                    Capsule()
+                        .fill(palette.barColor(remaining: remaining))
+                        .frame(width: max(2, width * clamp(remaining)), height: barHeight)
+                }
                 // Inverse pace marker: dark tick over colored fill, light/foreground tick over empty track.
-                if let pace {
+                if let remaining, let pace {
                     let x = clamp(pace) * width
                     let onFill = pace <= remaining
                     RoundedRectangle(cornerRadius: 1, style: .continuous)

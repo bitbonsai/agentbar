@@ -56,7 +56,7 @@ final class AgentBarModel: ObservableObject {
     var menuBarText: String {
         let remaining = okProviders
             .flatMap { $0.groups }
-            .flatMap { $0.windows }
+            .flatMap { $0.activeWindows }
             .map(\.remainingPct)
         guard let lowest = remaining.min() else { return "--" }
         return "\(Int(lowest))%"

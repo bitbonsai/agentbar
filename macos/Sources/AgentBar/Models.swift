@@ -34,6 +34,11 @@ struct ModelGroup: Codable, Identifiable, Sendable {
     /// Five-hour first, then weekly, then monthly, matching the collector.
     private static let windowRank = ["five_hour": 0, "weekly": 1, "monthly": 2]
 
+    /// Windows the provider is enforcing right now.
+    var activeWindows: [QuotaWindow] {
+        windows.filter { !$0.isPaused }
+    }
+
     var sortedWindows: [QuotaWindow] {
         windows.sorted { lhs, rhs in
             let left = Self.windowRank[lhs.id] ?? Self.windowRank.count
@@ -54,8 +59,13 @@ struct QuotaWindow: Codable, Identifiable, Sendable {
     let resetsInMinutes: Int?
     let windowMinutes: Int
     let paceRemainingPct: Double?
+    /// Absent unless the provider has switched this window off.
+    let disabled: Bool?
+
+    var isPaused: Bool { disabled ?? false }
 
     var resetText: String {
+        if isPaused { return "Paused" }
         guard let minutes = resetsInMinutes else { return "Ready" }
         return QuotaWindow.format(minutes)
     }

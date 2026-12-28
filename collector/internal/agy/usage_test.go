@@ -144,3 +144,21 @@ I1210 13:07:31.955598       1 server_oauth.go:316] OAuth: authenticated successf
 		t.Fatalf("got %q, want empty", got)
 	}
 }
+
+func TestParseJSONDisabledWindow(t *testing.T) {
+	const raw = `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{
+	  "name":"Claude and GPT models","buckets":[
+	    {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-29T19:44:59Z"},
+	    {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","disabled":true,"remaining_fraction":1}]}]}}}`
+	p, err := ParseJSON([]byte(raw), time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("ParseJSON error: %v", err)
+	}
+	weekly, five := p.Groups[0].Windows[0], p.Groups[0].Windows[1]
+	if weekly.Disabled || weekly.RemainingPct != 0 {
+		t.Errorf("unexpected weekly window: %+v", weekly)
+	}
+	if !five.Disabled || five.StatusText != "Paused" || five.ResetsInMinutes != nil {
+		t.Errorf("unexpected 5h window: %+v", five)
+	}
+}

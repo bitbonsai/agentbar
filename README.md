@@ -190,6 +190,9 @@ Both PTY collectors set `TERM=xterm-256color` and drop nested-session env vars.
 `status` is `ok`, `not_signed_in`, or `error`. `paceRemainingPct` is the
 remaining % a linear burn would leave right now
 (`resetsInMinutes / windowMinutes * 100`), used for the tick on each bar.
+`disabled: true` appears only on windows the provider is not applying right now
+(Antigravity turns off the 5h limit once the weekly one is spent); ignore their
+`remainingPct`.
 
 ### Usage history (SQLite)
 
