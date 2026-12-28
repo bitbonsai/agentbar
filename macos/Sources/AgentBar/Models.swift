@@ -66,7 +66,8 @@ struct QuotaWindow: Codable, Identifiable, Sendable {
 
     var resetText: String {
         if isPaused { return "Paused" }
-        guard let minutes = resetsInMinutes else { return "Ready" }
+        // No reset time is only "Ready" on a full window; otherwise it is unknown.
+        guard let minutes = resetsInMinutes else { return remainingPct >= 100 ? "Ready" : "–" }
         return QuotaWindow.format(minutes)
     }
 
