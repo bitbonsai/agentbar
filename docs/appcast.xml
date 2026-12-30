@@ -6,15 +6,15 @@
     <description>AgentBar updates</description>
     <language>en</language>
     <item>
-      <title>AgentBar 1.1.1</title>
-      <pubDate>Mon, 28 Dec 2026 13:11:37 +0000</pubDate>
-      <sparkle:version>10</sparkle:version>
-      <sparkle:shortVersionString>1.1.1</sparkle:shortVersionString>
+      <title>AgentBar 1.2.0</title>
+      <pubDate>Wed, 30 Dec 2026 14:37:47 +0000</pubDate>
+      <sparkle:version>11</sparkle:version>
+      <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/bitbonsai/agentbar/releases/download/v1.1.1/AgentBar-1.1.1-macOS.zip"
-        sparkle:edSignature="j7G79KJb7cfJcO8xHLWzIpzX8927Wg1Cjyhtbjjzt+SM5LVMe4yfFhJn8g1DrmQAkTqV2DblO2gPe0O4W3FEAw=="
-        length="6025379"
+        url="https://github.com/bitbonsai/agentbar/releases/download/v1.2.0/AgentBar-1.2.0-macOS.zip"
+        sparkle:edSignature="du7jHGyfSmYFM699TJ1lIozfZVUvI2wr1SdKj4h0lnSi/IiOatU91dbhL+9DN1Gwn+ZkucEYmVOroz74ANHBDA=="
+        length="6034725"
         type="application/octet-stream" />
     </item>
   </channel>
