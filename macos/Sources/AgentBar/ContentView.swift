@@ -286,15 +286,28 @@ struct ContentView: View {
     }
 
     private func creditsRow(_ credits: String) -> some View {
-        HStack {
+        // Column widths match QuotaRow so the bars line up.
+        HStack(spacing: 10) {
             Text("Credits")
                 .foregroundStyle(palette.muted)
-            Spacer()
+                .frame(width: 50, alignment: .leading)
+            // Faint and always full: credits have no known total to measure against.
+            Capsule()
+                .fill(palette.ok.opacity(0.25))
+                .frame(height: 6)
+            Text("n/a")
+                .font(Typography.mono(11, .semibold))
+                .foregroundStyle(palette.ok.opacity(0.5))
+                .frame(width: 38, alignment: .trailing)
             Text(credits)
-                .fontWeight(.semibold)
-                .foregroundStyle(palette.text)
+                .font(.system(size: 10))
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
+                .frame(width: 62, alignment: .trailing)
         }
         .font(.system(size: 11))
+        .frame(height: 20)
+        .help("Purchased credits. The bar does not show how many are left.")
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
     }
