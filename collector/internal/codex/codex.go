@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -91,6 +93,14 @@ type rateLimits struct {
 	Primary   *limitWindow `json:"primary"`
 	Secondary *limitWindow `json:"secondary"`
 	PlanType  string       `json:"plan_type"`
+	Credits   *credits     `json:"credits"`
+}
+
+type credits struct {
+	HasCredits bool `json:"has_credits"`
+	Unlimited  bool `json:"unlimited"`
+	// Balance is a string, a number, or null when the account hides it.
+	Balance json.RawMessage `json:"balance"`
 }
 
 type limitWindow struct {
@@ -117,7 +127,8 @@ type authFile struct {
 }
 
 type whamUsage struct {
-	PlanType  string `json:"plan_type"`
+	PlanType  string   `json:"plan_type"`
+	Credits   *credits `json:"credits"`
 	RateLimit *struct {
 		Allowed         *bool       `json:"allowed"`
 		LimitReached    bool        `json:"limit_reached"`
@@ -279,6 +290,7 @@ func parseUsageResponse(body []byte, now time.Time) (*rateLimits, error) {
 	rl := &rateLimits{
 		LimitID:   "codex",
 		PlanType:  u.PlanType,
+		Credits:   u.Credits,
 		Primary:   toLimitWindow(u.RateLimit.PrimaryWindow, now),
 		Secondary: toLimitWindow(u.RateLimit.SecondaryWindow, now),
 	}
@@ -445,6 +457,8 @@ func Build(rl *rateLimits, now time.Time) schema.Provider {
 		return p
 	}
 
+	p.Credits = creditsLabel(rl.Credits)
+
 	group := schema.ModelGroup{ID: "codex", Name: "Codex"}
 	seen := map[string]bool{}
 	for _, w := range []struct {
@@ -518,6 +532,22 @@ func clamp(p float64) float64 {
 		return 100
 	}
 	return p
+}
+
+func creditsLabel(c *credits) string {
+	switch {
+	case c == nil:
+		return ""
+	case c.Unlimited:
+		return "Unlimited"
+	case !c.HasCredits:
+		return ""
+	}
+	balance, err := strconv.ParseFloat(strings.Trim(string(c.Balance), `"`), 64)
+	if err != nil {
+		return "Available"
+	}
+	return strconv.FormatFloat(math.Round(balance*100)/100, 'f', -1, 64)
 }
 
 func planLabel(plan string) string {

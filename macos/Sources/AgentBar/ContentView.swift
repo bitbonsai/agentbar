@@ -265,6 +265,9 @@ struct ContentView: View {
                     ForEach(provider.groups) { group in
                         groupSection(group, showHeader: provider.groups.count > 1)
                     }
+                    if let credits = provider.credits {
+                        creditsRow(credits)
+                    }
                 }
                 .padding(.bottom, 4)
             }
@@ -280,6 +283,20 @@ struct ContentView: View {
                     lineWidth: 0.75
                 )
         )
+    }
+
+    private func creditsRow(_ credits: String) -> some View {
+        HStack {
+            Text("Credits")
+                .foregroundStyle(palette.muted)
+            Spacer()
+            Text(credits)
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.text)
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
     }
 
     private func emptyProviderText(_ provider: Provider) -> String {

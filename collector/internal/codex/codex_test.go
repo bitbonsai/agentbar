@@ -343,6 +343,25 @@ func TestAccountLabelFromIDToken(t *testing.T) {
 	}
 }
 
+func TestUsageResponseCredits(t *testing.T) {
+	for credits, want := range map[string]string{
+		`null`: "",
+		`{"has_credits":false,"unlimited":false,"balance":"0"}`:      "",
+		`{"has_credits":true,"unlimited":false,"balance":null}`:      "Available",
+		`{"has_credits":true,"unlimited":false,"balance":"812.456"}`: "812.46",
+		`{"has_credits":true,"unlimited":false,"balance":1000}`:      "1000",
+		`{"has_credits":true,"unlimited":true,"balance":null}`:       "Unlimited",
+	} {
+		rl, err := parseUsageResponse([]byte(`{"plan_type":"team","credits":`+credits+`,"rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000}}}`), time.Now())
+		if err != nil {
+			t.Fatalf("%s: %v", credits, err)
+		}
+		if got := Build(rl, time.Now()).Credits; got != want {
+			t.Errorf("%s: credits = %q, want %q", credits, got, want)
+		}
+	}
+}
+
 func TestCollectReportsNotSignedInWithoutAuthFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)

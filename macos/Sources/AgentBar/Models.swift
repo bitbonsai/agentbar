@@ -17,6 +17,8 @@ struct Provider: Codable, Identifiable, Sendable {
     let account: String
     let status: String
     let error: String?
+    /// Purchased credits: an amount, "Unlimited", or "Available".
+    let credits: String?
     let groups: [ModelGroup]
 }
 

@@ -23,11 +23,14 @@ type Snapshot struct {
 }
 
 type Provider struct {
-	ID      string       `json:"id"`
-	Name    string       `json:"name"`
-	Account string       `json:"account"`
-	Status  string       `json:"status"`
-	Error   string       `json:"error,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Account string `json:"account"`
+	Status  string `json:"status"`
+	Error   string `json:"error,omitempty"`
+	// Credits describes purchased credits: an amount, "Unlimited", or
+	// "Available" when the provider confirms credits but hides the balance.
+	Credits string       `json:"credits,omitempty"`
 	Groups  []ModelGroup `json:"groups"`
 }
 

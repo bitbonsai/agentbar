@@ -91,6 +91,9 @@ func tooltip(snap *schema.Snapshot) string {
 		if p.Account != "" {
 			fmt.Fprintf(&b, "<span size=\"small\">%s</span>\n", html.EscapeString(p.Account))
 		}
+		if p.Credits != "" {
+			fmt.Fprintf(&b, "Credits: %s\n", html.EscapeString(p.Credits))
+		}
 		for _, g := range p.Groups {
 			fmt.Fprintf(&b, "<b>%s</b>\n", html.EscapeString(g.Name))
 			for _, w := range g.Windows {
