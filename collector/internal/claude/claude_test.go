@@ -198,3 +198,12 @@ func TestParsePartialRepaintKeepsWeeklyReset(t *testing.T) {
 		}
 	}
 }
+
+func TestParseAuthEmail(t *testing.T) {
+	if got := parseAuthEmail([]byte(`{"loggedIn":true,"email":"me@example.com"}`)); got != "me@example.com" {
+		t.Errorf("email = %q", got)
+	}
+	if got := parseAuthEmail([]byte("Not logged in")); got != "" {
+		t.Errorf("non-JSON output gave %q, want empty", got)
+	}
+}

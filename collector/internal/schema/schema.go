@@ -54,6 +54,15 @@ type QuotaWindow struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
 
+// AccountLabel joins plan and email, plan first: "Plus · me@example.com".
+// Either part may be empty.
+func AccountLabel(plan, email string) string {
+	if plan == "" || email == "" {
+		return plan + email
+	}
+	return plan + " · " + email
+}
+
 // NewSnapshot stamps the collection time.
 func NewSnapshot() Snapshot {
 	return Snapshot{UpdatedAt: time.Now().UTC().Format(time.RFC3339), Providers: []Provider{}}

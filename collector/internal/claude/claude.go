@@ -5,6 +5,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -260,11 +261,15 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 	raw, err := RunUsage(ctx, timeout)
 	p := Parse(raw)
 	if len(p.Groups) > 0 {
+		p.Account = schema.AccountLabel(p.Account, accountEmail(ctx))
 		return p, nil
 	}
 	if errors.Is(err, errNotSignedIn) || isSignedOut(raw) {
 		p.Status = schema.StatusNotSignedIn
 		return p, errNotSignedIn
+	}
+	if err == nil {
+		p.Account = schema.AccountLabel(p.Account, accountEmail(ctx))
 	}
 	if err != nil {
 		p.Status = schema.StatusError
@@ -272,6 +277,34 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 		return p, err
 	}
 	return p, nil
+}
+
+// accountEmail asks `claude auth status` who is signed in. It returns "" on any
+// failure, since the email is only a label.
+func accountEmail(ctx context.Context) string {
+	bin, err := FindBinary()
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "auth", "status")
+	cmd.Env = childEnv()
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return parseAuthEmail(out)
+}
+
+func parseAuthEmail(out []byte) string {
+	var status struct {
+		Email string `json:"email"`
+	}
+	if err := json.Unmarshal(out, &status); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(status.Email)
 }
 
 func isSignedOut(raw string) bool {

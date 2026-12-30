@@ -255,7 +255,7 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 9)
             } else if provider.groups.isEmpty {
-                Text("No quota limits reported")
+                Text(emptyProviderText(provider))
                     .font(.system(size: 10))
                     .foregroundStyle(palette.muted)
                     .padding(.horizontal, 10)
@@ -280,6 +280,14 @@ struct ContentView: View {
                     lineWidth: 0.75
                 )
         )
+    }
+
+    private func emptyProviderText(_ provider: Provider) -> String {
+        switch provider.status {
+        case "ok": return "No quota limits reported"
+        case "not_signed_in": return "Not signed in. Sign in to see your quota."
+        default: return provider.error ?? "Could not read quota"
+        }
     }
 
     private func isMonochromeProviderIcon(_ id: String) -> Bool {
@@ -376,7 +384,11 @@ struct ContentView: View {
                     }
                     ForEach(actions) { action in
                         Button(action.title) {
-                            TerminalLauncher.run(command: action.command)
+                            if action.id == "browser-login" {
+                                model.signInToCodex()
+                            } else {
+                                TerminalLauncher.run(command: action.command)
+                            }
                         }
                     }
                     Divider()
@@ -442,7 +454,7 @@ struct ContentView: View {
 
     private func pill(statusText: String) -> some View {
         let tint: Color = statusText == "ok" ? palette.ok : palette.warn
-        let label = statusText == "ok" ? "OK" : statusText.uppercased()
+        let label = statusText == "ok" ? "OK" : statusText.replacingOccurrences(of: "_", with: " ").uppercased()
         return Text(label)
             .font(.system(size: 9, weight: .semibold))
             .foregroundStyle(tint)
@@ -530,7 +542,9 @@ struct ContentView: View {
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: {
-                if model.state == .notSignedIn {
+                if model.state == .notSignedIn, model.provider?.id == "codex" {
+                    model.signInToCodex()
+                } else if model.state == .notSignedIn {
                     TerminalLauncher.open(providerID: model.provider?.id ?? "antigravity")
                 } else {
                     model.refresh(force: true)

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -322,6 +323,36 @@ func TestCollectRejectsStaleSessionLogWhenAPIFails(t *testing.T) {
 	p, err := Collect(context.Background(), 2*time.Second)
 	if err == nil || p.Status != schema.StatusError {
 		t.Fatalf("got status=%s err=%v, want error instead of stale 96%%", p.Status, err)
+	}
+}
+
+func TestAccountLabelFromIDToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"me@example.com"}`))
+	for _, tc := range []struct{ idToken, want string }{
+		{"h." + claims + ".s", "Plus · me@example.com"},
+		{"not-a-jwt", "Plus"},
+		{"", "Plus"},
+	} {
+		if err := os.WriteFile(path, []byte(`{"tokens":{"id_token":"`+tc.idToken+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := schema.AccountLabel("Plus", authEmail(path)); got != tc.want {
+			t.Errorf("id_token %q: got %q, want %q", tc.idToken, got, tc.want)
+		}
+	}
+}
+
+func TestCollectReportsNotSignedInWithoutAuthFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := Collect(context.Background(), 2*time.Second)
+	if err == nil || p.Status != schema.StatusNotSignedIn {
+		t.Fatalf("got status=%s err=%v, want not_signed_in", p.Status, err)
 	}
 }
 

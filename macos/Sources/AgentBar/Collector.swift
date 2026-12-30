@@ -16,6 +16,7 @@ final class AgentBarModel: ObservableObject {
     @Published private(set) var isRefreshing = false
 
     private var timer: Timer?
+    private var loginProcess: Process?
     private var inFlight = false
 
     init() {
@@ -76,6 +77,33 @@ final class AgentBarModel: ObservableObject {
                 self.inFlight = false
                 self.isRefreshing = false
             }
+        }
+    }
+
+    /// Runs `codex login` without a terminal. The CLI opens the browser itself
+    /// and exits once sign-in finishes; the old login stays until then.
+    func signInToCodex() {
+        loginProcess?.terminate()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["codex", "login"]
+        process.environment = Self.collectorEnvironment()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] finished in
+            let status = finished.terminationStatus
+            Task { @MainActor in
+                if status == 0 { self?.refresh(force: true) }
+                // env exits 127 when codex is not on PATH; a login shell may still find it.
+                if status == 127 { TerminalLauncher.run(command: "codex login") }
+            }
+        }
+        do {
+            try process.run()
+            loginProcess = process
+        } catch {
+            TerminalLauncher.run(command: "codex login")
         }
     }
 
@@ -230,7 +258,7 @@ enum TerminalLauncher {
             ]
         case "codex":
             return [
-                AccountAction(id: "switch", title: "Switch account…", command: "codex logout; codex login"),
+                AccountAction(id: "browser-login", title: "Sign in or switch account…", command: "codex login"),
                 AccountAction(id: "logout", title: "Log out", command: "codex logout")
             ]
         case "claude":

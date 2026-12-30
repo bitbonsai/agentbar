@@ -6,6 +6,7 @@ package codex
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,8 @@ const (
 	// as live quota when the Codex usage API fails.
 	maxFallbackSessionAge = 15 * time.Minute
 )
+
+var errNotSignedIn = errors.New("codex is not signed in")
 
 // codexHome returns $CODEX_HOME if set, otherwise ~/.codex.
 func codexHome() (string, error) {
@@ -109,6 +112,7 @@ type authFile struct {
 	Tokens *struct {
 		AccessToken string `json:"access_token"`
 		AccountID   string `json:"account_id"`
+		IDToken     string `json:"id_token"`
 	} `json:"tokens"`
 }
 
@@ -149,7 +153,9 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 	var apiErr error
 	if authPath, err := AuthPath(); err == nil {
 		if rl, err := fetchUsage(ctx, authPath, usageURL(), now); err == nil {
-			return Build(rl, now), nil
+			p := Build(rl, now)
+			p.Account = schema.AccountLabel(p.Account, authEmail(authPath))
+			return p, nil
 		} else {
 			apiErr = err
 		}
@@ -179,6 +185,9 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 
 func readAuth(path string) (accessToken, accountID string, err error) {
 	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", "", errNotSignedIn
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -190,6 +199,34 @@ func readAuth(path string) (accessToken, accountID string, err error) {
 		return "", "", errors.New("codex auth.json has no access token")
 	}
 	return strings.TrimSpace(a.Tokens.AccessToken), strings.TrimSpace(a.Tokens.AccountID), nil
+}
+
+// authEmail returns the signed-in email from the local id_token, or "". The
+// token is only read for display, so its signature is not checked.
+func authEmail(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var a authFile
+	if err := json.Unmarshal(raw, &a); err != nil || a.Tokens == nil {
+		return ""
+	}
+	parts := strings.Split(a.Tokens.IDToken, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Email string `json:"email"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(claims.Email)
 }
 
 func fetchUsage(ctx context.Context, authPath, endpoint string, now time.Time) (*rateLimits, error) {
@@ -501,10 +538,14 @@ func planLabel(plan string) string {
 }
 
 func errorProvider(err error) schema.Provider {
+	status := schema.StatusError
+	if errors.Is(err, errNotSignedIn) {
+		status = schema.StatusNotSignedIn
+	}
 	return schema.Provider{
 		ID:     "codex",
 		Name:   "Codex",
-		Status: schema.StatusError,
+		Status: status,
 		Error:  err.Error(),
 		Groups: []schema.ModelGroup{},
 	}
