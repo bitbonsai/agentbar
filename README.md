@@ -147,7 +147,9 @@ missing is dropped from the snapshot entirely.
   from `~/.codex/auth.json` (respecting `CODEX_HOME`), falling back to the
   newest `~/.codex/sessions/` `token_count` entry if the API or credentials are
   unavailable. The window label follows the reported `window_minutes`, so a
-  weekly-primary plan still renders as `Weekly`.
+  weekly-primary plan still renders as `Weekly`. A missing `auth.json` yields
+  `status: not_signed_in`. Purchased credits appear as `credits`: the balance,
+  `Unlimited`, or `Available` when OpenAI hides the balance (Team logins).
 
 Both PTY collectors set `TERM=xterm-256color` and drop nested-session env vars.
 
