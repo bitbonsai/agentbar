@@ -70,7 +70,7 @@ final class AgentBarModel: ObservableObject {
             .flatMap { $0.activeWindows }
             .map(\.remainingPct)
         guard let lowest = remaining.min() else { return "--" }
-        return "\(Int(lowest))%"
+        return lowest > 0 && lowest < 1 ? "<1%" : "\(Int(lowest))%"
     }
 
     // MARK: - Loading

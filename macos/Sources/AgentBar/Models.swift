@@ -74,6 +74,13 @@ struct QuotaWindow: Codable, Identifiable, Sendable {
 
     var isPaused: Bool { disabled ?? false }
 
+    var remainingText: String { Self.percentText(remainingPct) }
+
+    /// Keeps "0%" for limits that are really used up.
+    static func percentText(_ pct: Double) -> String {
+        pct > 0 && pct < 1 ? "<1%" : String(format: "%.0f%%", pct)
+    }
+
     var resetText: String {
         if isPaused { return "Paused" }
         // No reset time is only "Ready" on a full window; otherwise it is unknown.

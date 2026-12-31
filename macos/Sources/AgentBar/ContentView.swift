@@ -486,7 +486,7 @@ struct ContentView: View {
                         Text(shortGroupName(group.name))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(palette.muted)
-                        Text(String(format: "%.0f%%", tightest.remainingPct))
+                        Text(tightest.remainingText)
                             .font(Typography.mono(10, .semibold))
                             .monospacedDigit()
                             .foregroundStyle(palette.text)
@@ -648,7 +648,7 @@ struct QuotaRow: View {
                 palette: palette
             )
             .frame(height: 6)
-            Text(window.isPaused ? "–" : String(format: "%.0f%%", window.remainingPct))
+            Text(window.isPaused ? "–" : window.remainingText)
                 .font(Typography.mono(11, .semibold))
                 .monospacedDigit()
                 .foregroundStyle(window.isPaused ? palette.muted : palette.barColor(remaining: window.remainingPct))
@@ -676,10 +676,10 @@ struct QuotaRow: View {
             return "\(window.rawLabel) — paused, this limit does not currently apply"
         }
         guard let pace = window.paceRemainingPct else {
-            return "\(window.rawLabel) — \(String(format: "%.0f%%", window.remainingPct)) left"
+            return "\(window.rawLabel) — \(window.remainingText) left"
         }
         let status = window.remainingPct >= pace ? "under pace" : "burning faster than pace"
-        return "\(window.rawLabel) — \(String(format: "%.0f%%", window.remainingPct)) left · \(String(format: "%.0f%%", pace)) of window left (\(status))"
+        return "\(window.rawLabel) — \(window.remainingText) left · \(String(format: "%.0f%%", pace)) of window left (\(status))"
     }
 }
 
