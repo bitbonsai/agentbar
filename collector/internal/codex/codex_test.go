@@ -343,6 +343,19 @@ func TestAccountLabelFromIDToken(t *testing.T) {
 	}
 }
 
+func TestPlanLabel(t *testing.T) {
+	for plan, want := range map[string]string{
+		"":                            "",
+		"team":                        "Team",
+		"self_serve_business_prolite": "Business Premium",
+		"some_new_plan":               "Some new plan",
+	} {
+		if got := planLabel(plan); got != want {
+			t.Errorf("planLabel(%q) = %q, want %q", plan, got, want)
+		}
+	}
+}
+
 func TestUsageResponseCredits(t *testing.T) {
 	for credits, want := range map[string]string{
 		`null`: "",

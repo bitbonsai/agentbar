@@ -9,7 +9,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"sync"
+	"syscall"
 	"time"
 
 	"agentbar/collector/internal/agy"
@@ -33,10 +35,22 @@ func main() {
 		dbPath    = flag.String("db", "", "SQLite history path (default: per-user data dir)")
 		noHistory = flag.Bool("no-history", false, "do not record usage history to SQLite")
 		pastUsage = flag.Duration("history", 0, "print SQLite samples from the last duration as JSON, then exit")
+		loginCdx  = flag.Bool("codex-login", false, "sign in to Codex in the browser, then exit")
 		useCodex  = flag.String("codex-switch", "", "switch Codex to this workspace id, then exit")
 	)
 	flag.Parse()
 
+	if *loginCdx {
+		// Stop codex login and clean up when AgentBar ends this process.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := codex.Login(ctx)
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *useCodex != "" {
 		if err := codex.SwitchWorkspace(context.Background(), *useCodex); err != nil {
 			fmt.Fprintln(os.Stderr, err)

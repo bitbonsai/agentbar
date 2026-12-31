@@ -270,6 +270,7 @@ struct ContentView: View {
                     }
                 }
                 .padding(.bottom, 4)
+                .opacity(provider.id == "codex" && model.switchingCodexTo != nil ? 0.3 : 1)
             }
         }
         .background(
@@ -395,10 +396,11 @@ struct ContentView: View {
 
     @ViewBuilder
     private func accountSubtitle(for provider: Provider) -> some View {
-        let actions = TerminalLauncher.accountActions(for: provider.id)
-        let label = provider.account.isEmpty
+        let switching = provider.id == "codex" ? model.switchingCodexTo : nil
+        let actions = switching == nil ? TerminalLauncher.accountActions(for: provider.id) : []
+        let label = switching.map { "Switching to \($0)…" } ?? (provider.account.isEmpty
             ? (provider.status == "not_signed_in" ? "Sign in" : "")
-            : provider.account
+            : provider.account)
         if !label.isEmpty {
             if actions.isEmpty {
                 Text(label)
@@ -415,7 +417,10 @@ struct ContentView: View {
                     if let accounts = provider.accounts, accounts.count > 1 {
                         Picker("Account", selection: Binding(
                             get: { accounts.first(where: \.active)?.id ?? "" },
-                            set: { model.switchCodexAccount(to: $0) }
+                            set: { id in
+                                guard let account = accounts.first(where: { $0.id == id }), !account.active else { return }
+                                model.switchCodexAccount(to: account)
+                            }
                         )) {
                             ForEach(accounts) { Text($0.name).tag($0.id) }
                         }

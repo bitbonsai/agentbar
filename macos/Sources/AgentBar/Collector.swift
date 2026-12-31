@@ -14,11 +14,14 @@ final class AgentBarModel: ObservableObject {
     @Published private(set) var state: LoadState = .loading
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isRefreshing = false
+    /// Name of the Codex account being switched to, until its quota has loaded.
+    @Published private(set) var switchingCodexTo: String?
 
     private var timer: Timer?
     private var loginProcess: Process?
     private var inFlight = false
     private var refreshAgain = false
+    private var switchFinished = false
 
     init() {
         refresh(force: false)
@@ -84,44 +87,58 @@ final class AgentBarModel: ObservableObject {
                 if self.refreshAgain {
                     self.refreshAgain = false
                     self.refresh(force: true)
+                } else if self.switchFinished {
+                    self.switchFinished = false
+                    self.switchingCodexTo = nil
                 }
             }
         }
     }
 
-    /// Runs `codex login` without a terminal. The CLI opens the browser itself
-    /// and exits once sign-in finishes. Codex signs the old login out first.
+    /// Signs in to Codex in the browser, without a terminal. The collector keeps
+    /// the current login until the new one succeeds.
     func signInToCodex() {
+        guard let binary = Self.collectorURL() else { return }
         loginProcess?.terminate()
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["codex", "login"]
+        process.executableURL = binary
+        process.arguments = ["--codex-login"]
         process.environment = Self.collectorEnvironment()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let stderr = Pipe()
+        process.standardError = stderr
         process.terminationHandler = { [weak self] finished in
-            let status = finished.terminationStatus
+            let data = stderr.fileHandleForReading.readDataToEndOfFile()
+            let failed = finished.terminationStatus != 0
             Task { @MainActor in
-                if status == 0 { self?.refresh(force: true) }
-                // env exits 127 when codex is not on PATH; a login shell may still find it.
-                if status == 127 { TerminalLauncher.run(command: "codex login") }
+                // A newer sign-in replaced this one.
+                guard let self, self.loginProcess === finished else { return }
+                self.loginProcess = nil
+                if failed {
+                    Self.warn("Codex sign-in did not finish", data)
+                } else {
+                    self.refresh(force: true)
+                }
             }
         }
-        do {
-            try process.run()
-            loginProcess = process
-        } catch {
-            TerminalLauncher.run(command: "codex login")
-        }
+        if (try? process.run()) != nil { loginProcess = process }
+    }
+
+    private static func warn(_ title: String, _ detail: Data) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = String(data: detail, encoding: .utf8) ?? ""
+        alert.alertStyle = .warning
+        alert.runModal()
     }
 
     /// Moves Codex to another workspace of the same login, then reloads quota.
-    func switchCodexAccount(to id: String) {
-        guard let binary = Self.collectorURL() else { return }
+    func switchCodexAccount(to account: AccountOption) {
+        guard switchingCodexTo == nil, let binary = Self.collectorURL() else { return }
         let process = Process()
         process.executableURL = binary
-        process.arguments = ["--codex-switch", id]
+        process.arguments = ["--codex-switch", account.id]
         process.environment = Self.collectorEnvironment()
         process.standardOutput = FileHandle.nullDevice
         let stderr = Pipe()
@@ -130,17 +147,12 @@ final class AgentBarModel: ObservableObject {
             let data = stderr.fileHandleForReading.readDataToEndOfFile()
             let failed = finished.terminationStatus != 0
             Task { @MainActor in
-                if failed {
-                    let alert = NSAlert()
-                    alert.messageText = "Could not switch Codex account"
-                    alert.informativeText = String(data: data, encoding: .utf8) ?? ""
-                    alert.alertStyle = .warning
-                    alert.runModal()
-                }
+                if failed { Self.warn("Could not switch Codex account", data) }
+                self?.switchFinished = true
                 self?.refresh(force: true)
             }
         }
-        try? process.run()
+        if (try? process.run()) != nil { switchingCodexTo = account.name }
     }
 
     private func apply(_ result: LoadResult) {

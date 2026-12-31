@@ -570,10 +570,14 @@ func planLabel(plan string) string {
 		return "Pro"
 	case "team":
 		return "Team"
+	case "self_serve_business_prolite":
+		return "Business Premium" // the name Codex itself shows
+	case "self_serve_business_usage_based":
+		return "Business"
 	case "free":
 		return "Free"
 	default:
-		return strings.ToUpper(plan[:1]) + plan[1:]
+		return strings.ToUpper(plan[:1]) + strings.ReplaceAll(plan[1:], "_", " ")
 	}
 }
 
