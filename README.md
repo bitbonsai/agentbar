@@ -131,6 +131,11 @@ missing is dropped from the snapshot entirely.
   inside `~/Library/Caches/agentbar/workspace` (`$XDG_CACHE_HOME/agentbar/`
   `workspace` on Linux) so the folder-trust prompt covers an empty scratch dir.
   `GEMINI_*`, `AGY_*`, and `ANTIGRAVITY_*` are stripped from the child env.
+  `agy` keeps one login, so on macOS AgentBar can save one Keychain copy per
+  account: `--agy-add` signs in through the browser and saves the account,
+  `--agy-switch <email>` makes it `agy`'s login, and `--agy-remove <email>`
+  deletes the saved copy. Close running `agy` sessions before switching, or they
+  may put the old login back.
 - **OpenCode Go** shells out to `opencode api GET
   /api/experimental/usage/limits` (`$PATH` or `~/.bun/bin`, 6s). Without the
   CLI it falls back to `https://opencode.ai/inference/go/v1/usage` with
