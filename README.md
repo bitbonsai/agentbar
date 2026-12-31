@@ -150,6 +150,10 @@ missing is dropped from the snapshot entirely.
   weekly-primary plan still renders as `Weekly`. A missing `auth.json` yields
   `status: not_signed_in`. Purchased credits appear as `credits`: the balance,
   `Unlimited`, or `Available` when OpenAI hides the balance (Team logins).
+  `accounts` lists the workspaces of the current login, read from
+  `codex app-server`. `--codex-switch <id>` switches to one, which also changes
+  the account for new `codex` sessions. `--codex-login` signs in through the
+  browser and keeps the current login until that succeeds.
 
 Both PTY collectors set `TERM=xterm-256color` and drop nested-session env vars.
 
