@@ -270,7 +270,10 @@ struct ContentView: View {
                     }
                 }
                 .padding(.bottom, 4)
-                .opacity(provider.id == "codex" && model.switchingCodexTo != nil ? 0.3 : 1)
+                .opacity(isSwitching(provider) ? 0.12 : 1)
+                .overlay {
+                    if isSwitching(provider) { BouncingDots(color: palette.accent) }
+                }
             }
         }
         .background(
@@ -284,6 +287,10 @@ struct ContentView: View {
                     lineWidth: 0.75
                 )
         )
+    }
+
+    private func isSwitching(_ provider: Provider) -> Bool {
+        provider.id == "codex" && model.switchingCodexTo != nil
     }
 
     private func creditsRow(_ credits: String) -> some View {
@@ -396,7 +403,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func accountSubtitle(for provider: Provider) -> some View {
-        let switching = provider.id == "codex" ? model.switchingCodexTo : nil
+        let switching = isSwitching(provider) ? model.switchingCodexTo : nil
         let actions = switching == nil ? TerminalLauncher.accountActions(for: provider.id) : []
         let label = switching.map { "Switching to \($0)…" } ?? (provider.account.isEmpty
             ? (provider.status == "not_signed_in" ? "Sign in" : "")
@@ -708,6 +715,31 @@ struct QuotaBar: View {
 
     private func clamp(_ pct: Double) -> Double {
         max(0, min(1, pct / 100))
+    }
+}
+
+/// Three dots bouncing in turn, or the system spinner when Reduce Motion is on.
+struct BouncingDots: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            ProgressView().controlSize(.small)
+        } else {
+            TimelineView(.animation) { context in
+                let time = context.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { index in
+                        Circle()
+                            .fill(color)
+                            .frame(width: 7, height: 7)
+                            .offset(y: -8 * max(0, sin(time * 6 - Double(index) * 0.7)))
+                    }
+                }
+            }
+            .accessibilityLabel("Loading")
+        }
     }
 }
 
