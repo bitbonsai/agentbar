@@ -124,6 +124,7 @@ final class AgentBarModel: ObservableObject {
     /// Moves a provider's CLI to another saved account, then reloads its quota.
     func switchAccount(of providerID: String, to account: AccountOption) {
         guard switching == nil else { return }
+        if providerID == "antigravity", !Self.confirmSwitchWhileRunning(to: account.name) { return }
         let flag = providerID == "codex" ? "--codex-switch" : "--agy-switch"
         let process = runCollector([flag, account.id]) { [weak self] _, error in
             if let error { Self.warn("Could not switch account", error) }
@@ -131,6 +132,45 @@ final class AgentBarModel: ObservableObject {
             self?.refresh(force: true, only: providerID)
         }
         if process != nil { switching = AccountSwitch(providerID: providerID, name: account.name) }
+    }
+
+    /// Open agy sessions renew their own login and can write it back, which
+    /// undoes a switch. Asks first when any are running.
+    private static func confirmSwitchWhileRunning(to name: String) -> Bool {
+        let count = runningAgySessions()
+        guard count > 0 else { return true }
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "An agy session is still running" : "\(count) agy sessions are still running"
+        alert.informativeText = "An open session may put the old account back after you switch to \(name). Close it first for a clean switch."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Switch Anyway")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private static func runningAgySessions() -> Int {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-axo", "pid=,ppid=,comm="]
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        guard (try? process.run()) != nil else { return 0 }
+        let data = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return countAgySessions(inProcessList: String(decoding: data, as: UTF8.self))
+    }
+
+    /// Counts agy processes, leaving out the ones our collector starts to read quota.
+    static func countAgySessions(inProcessList list: String) -> Int {
+        let processes = list.split(separator: "\n").compactMap { line -> (pid: Substring, parent: Substring, name: String)? in
+            let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard fields.count == 3 else { return nil }
+            return (fields[0], fields[1], (String(fields[2]) as NSString).lastPathComponent)
+        }
+        let agy = processes.filter { $0.name == "agy" }
+        let ignoredParents = Set(processes.filter { $0.name == "agentbar-collector" }.map(\.pid)).union(agy.map(\.pid))
+        return agy.filter { !ignoredParents.contains($0.parent) }.count
     }
 
     /// Deletes AgentBar's saved copy of an Antigravity login.
