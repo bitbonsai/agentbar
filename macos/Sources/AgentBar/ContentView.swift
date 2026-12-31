@@ -254,7 +254,7 @@ struct ContentView: View {
                 collapsedProviderSummary(provider: provider)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 9)
-                    .modifier(SwitchingEffect(active: isSwitching(provider), color: palette.accent))
+                    .modifier(SwitchingEffect(active: isSwitching(provider)))
             } else if provider.groups.isEmpty {
                 Text(emptyProviderText(provider))
                     .font(.system(size: 10))
@@ -271,7 +271,7 @@ struct ContentView: View {
                     }
                 }
                 .padding(.bottom, 4)
-                .modifier(SwitchingEffect(active: isSwitching(provider), color: palette.accent))
+                .modifier(SwitchingEffect(active: isSwitching(provider)))
             }
         }
         .background(
@@ -726,18 +726,16 @@ struct QuotaBar: View {
 /// Fades a card's old numbers behind bouncing dots during an account switch.
 struct SwitchingEffect: ViewModifier {
     let active: Bool
-    let color: Color
 
     func body(content: Content) -> some View {
         content
             .opacity(active ? 0.12 : 1)
-            .overlay { if active { BouncingDots(color: color) } }
+            .overlay { if active { BouncingDots() } }
     }
 }
 
 /// Three dots bouncing in turn, or the system spinner when Reduce Motion is on.
 struct BouncingDots: View {
-    let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -749,7 +747,7 @@ struct BouncingDots: View {
                 HStack(spacing: 6) {
                     ForEach(0..<3, id: \.self) { index in
                         Circle()
-                            .fill(color)
+                            .fill(Color(nsColor: .controlAccentColor)) // the macOS accent, not the theme's
                             .frame(width: 7, height: 7)
                             .offset(y: -8 * max(0, sin(time * 6 - Double(index) * 0.7)))
                     }
