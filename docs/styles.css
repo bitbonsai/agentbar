@@ -494,6 +494,129 @@ html, body {
   margin-top: 1px;
 }
 
+/* Account name under the provider: opens the account menu */
+.p-main {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+}
+
+.p-acct {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--hud-muted);
+  font: inherit;
+  font-size: 9.5px;
+  line-height: 1.2;
+  padding: 2px 4px;
+  position: absolute;
+  left: 21px;
+  bottom: -2px;
+  max-width: calc(100% - 28px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 130ms ease, color 130ms ease;
+}
+
+.p-acct:hover, .p-acct[aria-expanded="true"] {
+  color: var(--hud-fg);
+  background: color-mix(in srgb, var(--hud-fg) 9%, transparent);
+}
+
+.p-acct:disabled { cursor: default; background: transparent; color: var(--hud-muted); }
+.p-acct:disabled .p-acct-chev { visibility: hidden; }
+
+.acct-menu {
+  position: absolute;
+  z-index: 5;
+  min-width: 210px;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid var(--hud-border);
+  background: var(--bg);
+  color: var(--hud-fg);
+  box-shadow: var(--hud-shadow);
+  font-size: 12px;
+}
+
+.acct-menu[hidden] { display: none; }
+
+.acct-menu-title {
+  padding: 4px 8px 6px 24px;
+  margin-bottom: 5px;
+  border-bottom: 1px solid var(--hud-border);
+  color: var(--hud-muted);
+  font-size: 11px;
+}
+
+.acct-menu button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 4px 8px 4px 24px;
+  border-radius: 5px;
+  position: relative;
+  cursor: pointer;
+}
+
+.acct-menu button[aria-checked="true"]::before {
+  content: "✓";
+  position: absolute;
+  left: 8px;
+}
+
+.acct-menu button:hover, .acct-menu button:focus-visible {
+  background: #0a6cff;
+  color: #fff;
+  outline: none;
+}
+
+/* Old numbers fade behind bouncing dots while an account loads */
+.p-card { position: relative; }
+.p-card.is-switching .p-body, .p-card.is-switching .p-pills { opacity: 0.12; }
+
+.switch-dots {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 42px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.switch-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #0a84ff;
+  animation: dot-bounce 1s ease-in-out infinite;
+}
+
+.switch-dots i:nth-child(2) { animation-delay: 110ms; }
+.switch-dots i:nth-child(3) { animation-delay: 220ms; }
+
+@keyframes dot-bounce {
+  0%, 50%, 100% { transform: none; }
+  25% { transform: translateY(-8px); }
+}
+
+.q-fill.credits { background: var(--ok); opacity: 0.25; }
+.q-pct.credits { color: var(--ok); opacity: 0.5; }
+
 .p-cli {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 10px;

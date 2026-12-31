@@ -5,17 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>AgentBar · Live AI quota HUD for macOS</title>
-  <meta name="description" content="A native macOS HUD for Antigravity, OpenCode Go, Codex, and Claude Code. Press ⌥⇧A anywhere.">
+  <meta name="description" content="A native macOS HUD for Antigravity, OpenCode Go, Codex, and Claude Code, with multiple accounts. Press ⌥⇧A anywhere.">
   <link rel="canonical" href="https://agentbar.fyi/">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <meta property="og:type" content="website">
   <meta property="og:title" content="AgentBar · Live AI quota HUD for macOS">
-  <meta property="og:description" content="A native macOS HUD for Antigravity, OpenCode Go, Codex, and Claude Code. Press ⌥⇧A anywhere.">
+  <meta property="og:description" content="A native macOS HUD for Antigravity, OpenCode Go, Codex, and Claude Code, with multiple accounts. Press ⌥⇧A anywhere.">
   <meta property="og:url" content="https://agentbar.fyi/">
   <meta property="og:image" content="https://agentbar.fyi/agentbar-hud-glass.png">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="AgentBar · Live AI quota HUD for macOS">
-  <meta name="twitter:description" content="A native macOS HUD for Antigravity, OpenCode Go, Codex, and Claude Code.">
+  <meta name="twitter:description" content="A native macOS HUD for Antigravity, OpenCode Go, Codex, and Claude Code, with multiple accounts.">
   <meta name="twitter:image" content="https://agentbar.fyi/agentbar-hud-glass.png">
   <script>
     (function () {
@@ -25,7 +25,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./styles.css?v=9">
+  <link rel="stylesheet" href="./styles.css?v=10">
 </head>
 <body>
   <section class="stage" aria-label="Interactive AgentBar macOS HUD">
@@ -115,13 +115,16 @@
             <!-- Antigravity (expanded) -->
             <div class="p-card" data-provider="antigravity">
               <div class="p-head">
+                <div class="p-main">
                 <button type="button" class="p-toggle" aria-expanded="true">
                   <img src="./icons/antigravity.png" alt="" class="p-icon" width="17" height="17">
                   <span class="p-meta">
                     <span class="p-name">Antigravity <span class="chev">⌄</span></span>
-                    <span class="p-sub">Pro plan</span>
+                    <span class="p-sub">&nbsp;</span>
                   </span>
                 </button>
+                <button type="button" class="p-acct" data-accounts="antigravity" aria-haspopup="menu" aria-expanded="false" title="Switch account"><span class="p-acct-label">Google AI Pro · alex@example.com</span> <span class="p-acct-chev" aria-hidden="true">⌄</span></button>
+                </div>
                 <span class="p-cli" title="Opens agy in terminal">&gt;_</span>
               </div>
               <div class="p-pills">
@@ -214,13 +217,16 @@
             <!-- Codex (auto-expanded because < 50%) -->
             <div class="p-card" data-provider="codex">
               <div class="p-head">
+                <div class="p-main">
                 <button type="button" class="p-toggle" aria-expanded="true">
                   <img src="./icons/codex.png" alt="" class="p-icon mono-icon" width="17" height="17">
                   <span class="p-meta">
                     <span class="p-name">Codex <span class="chev">⌄</span></span>
-                    <span class="p-sub">Plus</span>
+                    <span class="p-sub">&nbsp;</span>
                   </span>
                 </button>
+                <button type="button" class="p-acct" data-accounts="codex" aria-haspopup="menu" aria-expanded="false" title="Switch account"><span class="p-acct-label">Plus · alex@example.com</span> <span class="p-acct-chev" aria-hidden="true">⌄</span></button>
+                </div>
                 <span class="p-cli" title="Opens codex in terminal">&gt;_</span>
               </div>
               <div class="p-pills">
@@ -240,6 +246,8 @@
           </div>
         </div>
 
+        <div class="acct-menu" id="acctMenu" role="menu" aria-label="Accounts" hidden></div>
+
         <button type="button" class="summon-hint" id="summonHint" hidden>
           Press <kbd>⌥⇧A</kbd> or click to summon AgentBar
         </button>
@@ -250,7 +258,8 @@
         <h1>Live AI quota HUD for macOS.</h1>
         <p class="lead">
           Antigravity, OpenCode Go, Codex, and Claude Code in one floating panel.
-          Press <kbd>⌥⇧A</kbd> to toggle it here.
+          More than one account? Click its name on a card to switch.
+          Press <kbd>⌥⇧A</kbd> to toggle the panel here.
         </p>
         <div class="cta-row">
           <a class="btn primary" href="https://github.com/bitbonsai/agentbar/releases/latest" target="_blank" rel="noopener noreferrer">
@@ -367,6 +376,7 @@
     <section class="block">
       <h2>Details</h2>
       <ul class="notes">
+        <li><strong>Multiple accounts.</strong> Save several Google accounts for Antigravity, or move Codex between your personal account and a workspace. Pick one from the card's account menu, with no new sign-in. Saved Antigravity logins stay in your Mac's Keychain.</li>
         <li><strong>Pace markers.</strong> The vertical tick on each bar shows how much time is left in the window. If the bar is behind the tick, you are burning faster than a steady pace.</li>
         <li><strong>Auto-expand.</strong> Providers above 50% stay collapsed to a single pill. Anything under 50% expands automatically.</li>
         <li><strong>SQLite history.</strong> Every refresh appends to <code>~/Library/Application Support/agentbar/history.db</code> so you can query your own usage.</li>
@@ -399,6 +409,6 @@
     </footer>
   </main>
 
-  <script src="./app.js?v=3"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>
