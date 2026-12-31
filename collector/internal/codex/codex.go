@@ -154,9 +154,14 @@ func usageURL() string {
 // Collect reads quota, then the workspaces the login can switch between. The
 // list is best effort: older Codex versions cannot provide it.
 func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error) {
+	accounts := make(chan []schema.AccountOption, 1)
+	go func() {
+		list, _ := Workspaces(ctx)
+		accounts <- list
+	}()
 	p, err := collectUsage(ctx, timeout)
 	if p.Status == schema.StatusOK {
-		p.Accounts, _ = Workspaces(ctx)
+		p.Accounts = <-accounts
 	}
 	return p, err
 }

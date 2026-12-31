@@ -35,15 +35,32 @@ func main() {
 		dbPath    = flag.String("db", "", "SQLite history path (default: per-user data dir)")
 		noHistory = flag.Bool("no-history", false, "do not record usage history to SQLite")
 		pastUsage = flag.Duration("history", 0, "print SQLite samples from the last duration as JSON, then exit")
+		only      = flag.String("only", "", "with -refresh, re-read just this provider id and keep the rest from the cache")
+		agyAdd    = flag.Bool("agy-add", false, "sign in to another Antigravity account in the browser and save it, then exit")
+		agyUse    = flag.String("agy-switch", "", "make this saved account Antigravity's login, then exit")
+		agyRemove = flag.String("agy-remove", "", "delete the saved login of this Antigravity account, then exit")
 		loginCdx  = flag.Bool("codex-login", false, "sign in to Codex in the browser, then exit")
 		useCodex  = flag.String("codex-switch", "", "switch Codex to this workspace id, then exit")
 	)
 	flag.Parse()
 
-	if *loginCdx {
-		// Stop codex login and clean up when AgentBar ends this process.
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := codex.Login(ctx)
+	// Stop a browser sign-in and clean up when AgentBar ends this process.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	var action func() error
+	switch {
+	case *loginCdx:
+		action = func() error { return codex.Login(ctx) }
+	case *useCodex != "":
+		action = func() error { return codex.SwitchWorkspace(ctx, *useCodex) }
+	case *agyAdd:
+		action = func() error { return agy.AddAccount(ctx) }
+	case *agyUse != "":
+		action = func() error { return agy.SwitchAccount(*agyUse) }
+	case *agyRemove != "":
+		action = func() error { return agy.RemoveAccount(*agyRemove) }
+	}
+	if action != nil {
+		err := action()
 		stop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -51,13 +68,7 @@ func main() {
 		}
 		return
 	}
-	if *useCodex != "" {
-		if err := codex.SwitchWorkspace(context.Background(), *useCodex); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		return
-	}
+	stop()
 
 	path := *dbPath
 	if path == "" {
@@ -84,6 +95,10 @@ func main() {
 	switch {
 	case *parseFile != "":
 		snap, err = snapshotFromFile(*parseFile)
+	case *refresh && *only != "":
+		if snap = refreshOne(*only, *timeout); snap == nil {
+			snap, fresh, err = collect(*refresh, *cacheTTL, *timeout)
+		}
 	default:
 		snap, fresh, err = collect(*refresh, *cacheTTL, *timeout)
 	}
@@ -226,6 +241,33 @@ func collect(refresh bool, ttl, timeout time.Duration) (snap *schema.Snapshot, f
 		_ = c.Save(&s)
 	}
 	return &s, true, firstError(errs)
+}
+
+// refreshOne re-reads one provider into the cached snapshot. It returns nil when
+// there is no cached snapshot with that provider to update.
+func refreshOne(id string, timeout time.Duration) *schema.Snapshot {
+	c, err := cache.New(0)
+	if err != nil {
+		return nil
+	}
+	snap, ok := c.LoadAny()
+	if !ok {
+		return nil
+	}
+	for _, src := range sources() {
+		for i := range snap.Providers {
+			if src.id != id || !src.available || snap.Providers[i].ID != id {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), overallBudget)
+			defer cancel()
+			snap.Providers[i], _ = src.collect(ctx, timeout)
+			snap.Finalize()
+			_ = c.Save(snap)
+			return snap
+		}
+	}
+	return nil
 }
 
 func hasOK(snap *schema.Snapshot) bool {

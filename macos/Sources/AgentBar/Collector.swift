@@ -8,19 +8,25 @@ enum LoadState: Equatable, Sendable {
     case failed(String)
 }
 
+struct AccountSwitch: Equatable {
+    let providerID: String
+    let name: String
+}
+
 @MainActor
 final class AgentBarModel: ObservableObject {
     @Published private(set) var snapshot: Snapshot?
     @Published private(set) var state: LoadState = .loading
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var isRefreshing = false
-    /// Name of the Codex account being switched to, until its quota has loaded.
-    @Published private(set) var switchingCodexTo: String?
+    /// The account switch in progress, until the new quota has loaded.
+    @Published private(set) var switching: AccountSwitch?
 
     private var timer: Timer?
     private var loginProcess: Process?
     private var inFlight = false
     private var refreshAgain = false
+    private var refreshAgainOnly: String?
     private var switchFinished = false
 
     init() {
@@ -69,90 +75,101 @@ final class AgentBarModel: ObservableObject {
 
     // MARK: - Loading
 
-    func refresh(force: Bool) {
+    /// `only` re-reads a single provider and keeps the others as they are.
+    func refresh(force: Bool, only: String? = nil) {
         guard !inFlight else {
             // A running read may predate an account switch, so follow it with another.
-            if force { refreshAgain = true }
+            if force {
+                refreshAgainOnly = refreshAgain && refreshAgainOnly != only ? nil : only
+                refreshAgain = true
+            }
             return
         }
         inFlight = true
         isRefreshing = true
         if snapshot == nil { state = .loading }
         Task.detached(priority: .utility) {
-            let result = Self.load(force: force)
+            let result = Self.load(force: force, only: only)
             await MainActor.run {
                 self.apply(result)
                 self.inFlight = false
                 self.isRefreshing = false
                 if self.refreshAgain {
                     self.refreshAgain = false
-                    self.refresh(force: true)
+                    self.refresh(force: true, only: self.refreshAgainOnly)
                 } else if self.switchFinished {
                     self.switchFinished = false
-                    self.switchingCodexTo = nil
+                    self.switching = nil
                 }
             }
         }
     }
 
-    /// Signs in to Codex in the browser, without a terminal. The collector keeps
-    /// the current login until the new one succeeds.
-    func signInToCodex() {
-        guard let binary = Self.collectorURL() else { return }
+    /// Adds or replaces a login through the browser, without a terminal. The
+    /// collector keeps the current login until the new one succeeds.
+    func signIn(to providerID: String) {
         loginProcess?.terminate()
+        loginProcess = runCollector([providerID == "codex" ? "--codex-login" : "--agy-add"]) { [weak self] process, error in
+            // A newer sign-in may have replaced this one.
+            guard let self, self.loginProcess === process else { return }
+            self.loginProcess = nil
+            if let error {
+                Self.warn("Sign-in did not finish", error)
+            } else {
+                self.refresh(force: true, only: providerID)
+            }
+        }
+    }
+
+    /// Moves a provider's CLI to another saved account, then reloads its quota.
+    func switchAccount(of providerID: String, to account: AccountOption) {
+        guard switching == nil else { return }
+        let flag = providerID == "codex" ? "--codex-switch" : "--agy-switch"
+        let process = runCollector([flag, account.id]) { [weak self] _, error in
+            if let error { Self.warn("Could not switch account", error) }
+            self?.switchFinished = true
+            self?.refresh(force: true, only: providerID)
+        }
+        if process != nil { switching = AccountSwitch(providerID: providerID, name: account.name) }
+    }
+
+    /// Deletes AgentBar's saved copy of an Antigravity login.
+    func removeSavedAccount(_ account: AccountOption) {
+        runCollector(["--agy-remove", account.id]) { [weak self] _, error in
+            if let error { Self.warn("Could not remove account", error) }
+            self?.refresh(force: true, only: "antigravity")
+        }
+    }
+
+    /// Runs a collector action; `done` gets its error text, or nil on success.
+    @discardableResult
+    private func runCollector(
+        _ arguments: [String],
+        done: @escaping @MainActor (Process, String?) -> Void
+    ) -> Process? {
+        guard let binary = Self.collectorURL() else { return nil }
         let process = Process()
         process.executableURL = binary
-        process.arguments = ["--codex-login"]
+        process.arguments = arguments
         process.environment = Self.collectorEnvironment()
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         let stderr = Pipe()
         process.standardError = stderr
-        process.terminationHandler = { [weak self] finished in
+        process.terminationHandler = { finished in
             let data = stderr.fileHandleForReading.readDataToEndOfFile()
-            let failed = finished.terminationStatus != 0
-            Task { @MainActor in
-                // A newer sign-in replaced this one.
-                guard let self, self.loginProcess === finished else { return }
-                self.loginProcess = nil
-                if failed {
-                    Self.warn("Codex sign-in did not finish", data)
-                } else {
-                    self.refresh(force: true)
-                }
-            }
+            let error = finished.terminationStatus == 0 ? nil : String(data: data, encoding: .utf8) ?? ""
+            Task { @MainActor in done(finished, error) }
         }
-        if (try? process.run()) != nil { loginProcess = process }
+        return (try? process.run()) == nil ? nil : process
     }
 
-    private static func warn(_ title: String, _ detail: Data) {
+    private static func warn(_ title: String, _ detail: String) {
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = String(data: detail, encoding: .utf8) ?? ""
+        alert.informativeText = detail
         alert.alertStyle = .warning
         alert.runModal()
-    }
-
-    /// Moves Codex to another workspace of the same login, then reloads quota.
-    func switchCodexAccount(to account: AccountOption) {
-        guard switchingCodexTo == nil, let binary = Self.collectorURL() else { return }
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = ["--codex-switch", account.id]
-        process.environment = Self.collectorEnvironment()
-        process.standardOutput = FileHandle.nullDevice
-        let stderr = Pipe()
-        process.standardError = stderr
-        process.terminationHandler = { [weak self] finished in
-            let data = stderr.fileHandleForReading.readDataToEndOfFile()
-            let failed = finished.terminationStatus != 0
-            Task { @MainActor in
-                if failed { Self.warn("Could not switch Codex account", data) }
-                self?.switchFinished = true
-                self?.refresh(force: true)
-            }
-        }
-        if (try? process.run()) != nil { switchingCodexTo = account.name }
     }
 
     private func apply(_ result: LoadResult) {
@@ -174,13 +191,14 @@ final class AgentBarModel: ObservableObject {
         case failure(String)
     }
 
-    nonisolated private static func load(force: Bool) -> LoadResult {
+    nonisolated private static func load(force: Bool, only: String?) -> LoadResult {
         guard let binary = collectorURL() else {
             return .failure("agentbar-collector not found. Run macos/build-app.sh or install it into ~/.local/bin.")
         }
 
         var args = ["--json"]
         if force { args.append("--refresh") }
+        if let only { args += ["--only", only] }
 
         let process = Process()
         process.executableURL = binary
@@ -295,7 +313,7 @@ enum TerminalLauncher {
         switch providerID.lowercased() {
         case "antigravity":
             return [
-                AccountAction(id: "switch", title: "Switch account…", command: "agy logout; agy login"),
+                AccountAction(id: "browser-login", title: "Add another account…", command: "agy login"),
                 AccountAction(id: "logout", title: "Log out", command: "agy logout")
             ]
         case "opencode":

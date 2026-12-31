@@ -194,6 +194,7 @@ func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error
 	if p.Status == schema.StatusNotSignedIn {
 		return p, errNotSignedIn
 	}
+	describe(&p)
 	return p, nil
 }
 

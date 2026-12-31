@@ -254,6 +254,7 @@ struct ContentView: View {
                 collapsedProviderSummary(provider: provider)
                     .padding(.horizontal, 10)
                     .padding(.bottom, 9)
+                    .modifier(SwitchingEffect(active: isSwitching(provider), color: palette.accent))
             } else if provider.groups.isEmpty {
                 Text(emptyProviderText(provider))
                     .font(.system(size: 10))
@@ -270,10 +271,7 @@ struct ContentView: View {
                     }
                 }
                 .padding(.bottom, 4)
-                .opacity(isSwitching(provider) ? 0.12 : 1)
-                .overlay {
-                    if isSwitching(provider) { BouncingDots(color: palette.accent) }
-                }
+                .modifier(SwitchingEffect(active: isSwitching(provider), color: palette.accent))
             }
         }
         .background(
@@ -290,7 +288,7 @@ struct ContentView: View {
     }
 
     private func isSwitching(_ provider: Provider) -> Bool {
-        provider.id == "codex" && model.switchingCodexTo != nil
+        model.switching?.providerID == provider.id
     }
 
     private func creditsRow(_ credits: String) -> some View {
@@ -403,7 +401,7 @@ struct ContentView: View {
 
     @ViewBuilder
     private func accountSubtitle(for provider: Provider) -> some View {
-        let switching = isSwitching(provider) ? model.switchingCodexTo : nil
+        let switching = isSwitching(provider) ? model.switching?.name : nil
         let actions = switching == nil ? TerminalLauncher.accountActions(for: provider.id) : []
         let label = switching.map { "Switching to \($0)…" } ?? (provider.account.isEmpty
             ? (provider.status == "not_signed_in" ? "Sign in" : "")
@@ -426,7 +424,7 @@ struct ContentView: View {
                             get: { accounts.first(where: \.active)?.id ?? "" },
                             set: { id in
                                 guard let account = accounts.first(where: { $0.id == id }), !account.active else { return }
-                                model.switchCodexAccount(to: account)
+                                model.switchAccount(of: provider.id, to: account)
                             }
                         )) {
                             ForEach(accounts) { Text($0.name).tag($0.id) }
@@ -438,9 +436,16 @@ struct ContentView: View {
                     ForEach(actions) { action in
                         Button(action.title) {
                             if action.id == "browser-login" {
-                                model.signInToCodex()
+                                model.signIn(to: provider.id)
                             } else {
                                 TerminalLauncher.run(command: action.command)
+                            }
+                        }
+                    }
+                    if provider.id == "antigravity", let accounts = provider.accounts, accounts.count > 1 {
+                        Menu("Remove saved account") {
+                            ForEach(accounts.filter { !$0.active }) { account in
+                                Button(account.name) { model.removeSavedAccount(account) }
                             }
                         }
                     }
@@ -596,7 +601,7 @@ struct ContentView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: {
                 if model.state == .notSignedIn, model.provider?.id == "codex" {
-                    model.signInToCodex()
+                    model.signIn(to: "codex")
                 } else if model.state == .notSignedIn {
                     TerminalLauncher.open(providerID: model.provider?.id ?? "antigravity")
                 } else {
@@ -715,6 +720,18 @@ struct QuotaBar: View {
 
     private func clamp(_ pct: Double) -> Double {
         max(0, min(1, pct / 100))
+    }
+}
+
+/// Fades a card's old numbers behind bouncing dots during an account switch.
+struct SwitchingEffect: ViewModifier {
+    let active: Bool
+    let color: Color
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(active ? 0.12 : 1)
+            .overlay { if active { BouncingDots(color: color) } }
     }
 }
 
