@@ -32,6 +32,14 @@ type Provider struct {
 	// "Available" when the provider confirms credits but hides the balance.
 	Credits string       `json:"credits,omitempty"`
 	Groups  []ModelGroup `json:"groups"`
+	// Accounts lists what this login can switch to without signing in again.
+	Accounts []AccountOption `json:"accounts,omitempty"`
+}
+
+type AccountOption struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
 }
 
 type ModelGroup struct {

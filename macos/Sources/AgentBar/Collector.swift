@@ -18,6 +18,7 @@ final class AgentBarModel: ObservableObject {
     private var timer: Timer?
     private var loginProcess: Process?
     private var inFlight = false
+    private var refreshAgain = false
 
     init() {
         refresh(force: false)
@@ -66,7 +67,11 @@ final class AgentBarModel: ObservableObject {
     // MARK: - Loading
 
     func refresh(force: Bool) {
-        guard !inFlight else { return }
+        guard !inFlight else {
+            // A running read may predate an account switch, so follow it with another.
+            if force { refreshAgain = true }
+            return
+        }
         inFlight = true
         isRefreshing = true
         if snapshot == nil { state = .loading }
@@ -76,12 +81,16 @@ final class AgentBarModel: ObservableObject {
                 self.apply(result)
                 self.inFlight = false
                 self.isRefreshing = false
+                if self.refreshAgain {
+                    self.refreshAgain = false
+                    self.refresh(force: true)
+                }
             }
         }
     }
 
     /// Runs `codex login` without a terminal. The CLI opens the browser itself
-    /// and exits once sign-in finishes; the old login stays until then.
+    /// and exits once sign-in finishes. Codex signs the old login out first.
     func signInToCodex() {
         loginProcess?.terminate()
         let process = Process()
@@ -105,6 +114,33 @@ final class AgentBarModel: ObservableObject {
         } catch {
             TerminalLauncher.run(command: "codex login")
         }
+    }
+
+    /// Moves Codex to another workspace of the same login, then reloads quota.
+    func switchCodexAccount(to id: String) {
+        guard let binary = Self.collectorURL() else { return }
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["--codex-switch", id]
+        process.environment = Self.collectorEnvironment()
+        process.standardOutput = FileHandle.nullDevice
+        let stderr = Pipe()
+        process.standardError = stderr
+        process.terminationHandler = { [weak self] finished in
+            let data = stderr.fileHandleForReading.readDataToEndOfFile()
+            let failed = finished.terminationStatus != 0
+            Task { @MainActor in
+                if failed {
+                    let alert = NSAlert()
+                    alert.messageText = "Could not switch Codex account"
+                    alert.informativeText = String(data: data, encoding: .utf8) ?? ""
+                    alert.alertStyle = .warning
+                    alert.runModal()
+                }
+                self?.refresh(force: true)
+            }
+        }
+        try? process.run()
     }
 
     private func apply(_ result: LoadResult) {
@@ -258,7 +294,7 @@ enum TerminalLauncher {
             ]
         case "codex":
             return [
-                AccountAction(id: "browser-login", title: "Sign in or switch account…", command: "codex login"),
+                AccountAction(id: "browser-login", title: "Sign in with another account…", command: "codex login"),
                 AccountAction(id: "logout", title: "Log out", command: "codex logout")
             ]
         case "claude":

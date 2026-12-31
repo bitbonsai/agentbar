@@ -231,7 +231,7 @@ func TestCollectPrefersLiveAPIOverStaleSessionLogs(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("AGENTBAR_CODEX_USAGE_URL", srv.URL)
 
-	p, err := Collect(context.Background(), 2*time.Second)
+	p, err := collectUsage(context.Background(), 2*time.Second)
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
@@ -263,7 +263,7 @@ func TestCollectFallsBackToSessionLogsOnAPIError(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("AGENTBAR_CODEX_USAGE_URL", srv.URL)
 
-	p, err := Collect(context.Background(), 2*time.Second)
+	p, err := collectUsage(context.Background(), 2*time.Second)
 	if err != nil {
 		t.Fatalf("Collect fallback: %v", err)
 	}
@@ -320,7 +320,7 @@ func TestCollectRejectsStaleSessionLogWhenAPIFails(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("AGENTBAR_CODEX_USAGE_URL", srv.URL)
 
-	p, err := Collect(context.Background(), 2*time.Second)
+	p, err := collectUsage(context.Background(), 2*time.Second)
 	if err == nil || p.Status != schema.StatusError {
 		t.Fatalf("got status=%s err=%v, want error instead of stale 96%%", p.Status, err)
 	}
@@ -369,7 +369,7 @@ func TestCollectReportsNotSignedInWithoutAuthFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, err := Collect(context.Background(), 2*time.Second)
+	p, err := collectUsage(context.Background(), 2*time.Second)
 	if err == nil || p.Status != schema.StatusNotSignedIn {
 		t.Fatalf("got status=%s err=%v, want not_signed_in", p.Status, err)
 	}

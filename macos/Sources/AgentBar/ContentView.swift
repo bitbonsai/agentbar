@@ -412,6 +412,17 @@ struct ContentView: View {
                         Text(provider.account)
                         Divider()
                     }
+                    if let accounts = provider.accounts, accounts.count > 1 {
+                        Picker("Account", selection: Binding(
+                            get: { accounts.first(where: \.active)?.id ?? "" },
+                            set: { model.switchCodexAccount(to: $0) }
+                        )) {
+                            ForEach(accounts) { Text($0.name).tag($0.id) }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                        Divider()
+                    }
                     ForEach(actions) { action in
                         Button(action.title) {
                             if action.id == "browser-login" {

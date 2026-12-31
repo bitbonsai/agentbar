@@ -151,9 +151,19 @@ func usageURL() string {
 	return DefaultUsageURL
 }
 
-// Collect queries OpenAI's live Codex usage endpoint using ~/.codex/auth.json
-// and falls back to local session logs when credentials or the network fail.
+// Collect reads quota, then the workspaces the login can switch between. The
+// list is best effort: older Codex versions cannot provide it.
 func Collect(ctx context.Context, timeout time.Duration) (schema.Provider, error) {
+	p, err := collectUsage(ctx, timeout)
+	if p.Status == schema.StatusOK {
+		p.Accounts, _ = Workspaces(ctx)
+	}
+	return p, err
+}
+
+// collectUsage queries OpenAI's live Codex usage endpoint using ~/.codex/auth.json
+// and falls back to local session logs when credentials or the network fail.
+func collectUsage(ctx context.Context, timeout time.Duration) (schema.Provider, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}

@@ -20,6 +20,14 @@ struct Provider: Codable, Identifiable, Sendable {
     /// Purchased credits: an amount, "Unlimited", or "Available".
     let credits: String?
     let groups: [ModelGroup]
+    /// What this login can switch to without signing in again.
+    let accounts: [AccountOption]?
+}
+
+struct AccountOption: Codable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let active: Bool
 }
 
 struct ModelGroup: Codable, Identifiable, Sendable {

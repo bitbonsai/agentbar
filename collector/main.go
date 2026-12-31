@@ -33,8 +33,17 @@ func main() {
 		dbPath    = flag.String("db", "", "SQLite history path (default: per-user data dir)")
 		noHistory = flag.Bool("no-history", false, "do not record usage history to SQLite")
 		pastUsage = flag.Duration("history", 0, "print SQLite samples from the last duration as JSON, then exit")
+		useCodex  = flag.String("codex-switch", "", "switch Codex to this workspace id, then exit")
 	)
 	flag.Parse()
+
+	if *useCodex != "" {
+		if err := codex.SwitchWorkspace(context.Background(), *useCodex); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	path := *dbPath
 	if path == "" {
